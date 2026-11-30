@@ -260,6 +260,29 @@ class Mission(models.Model):
     # شناسهٔ ربات تخصیص‌یافته (در صورت تخصیص)
     robot_id = models.CharField(max_length=20, blank=True, default="")
 
+    # فیلدهای صف مأموریت (آیتم ۴۴): اولویت، تعداد تلاشها، زمان آخرین تلاش،
+    # و شناسه آخرین فرمانی که برای این مأموریت ارسال شده (جلوگیری از ارسال دوبار).
+    priority = models.PositiveSmallIntegerField(db_index=True, default=0)
+    attempts = models.PositiveIntegerField(default=0)
+    last_attempt_at = models.DateTimeField(blank=True, null=True)
+    last_command_id = models.CharField(blank=True, default="", max_length=64)
+    next_attempt_at = models.DateTimeField(blank=True, null=True)
+
+    # فیلدهای لغو مأموریت (آیتم ۴۷): علت لغو ساختاریافته، زمان درخواست/تأیید،
+    # شناسه فرمان CANCEL و وضعیت لغو. `cancel_status` مقادیر:
+    #   ""          هنوز لغوی درخواست نشده
+    #   requested   فرمان CANCEL ارسال شده ولی پاسخ ربات نرسیده (نامشخص)
+    #   confirmed   ربات لغو را پذیرفته (یا لغو نیاز به ربات نداشته)
+    #   failed      ربات لغو را رد کرد؛ مأموریت در وضعیت قبلی خود ماند.
+    cancel_reason = models.TextField(blank=True, default="")
+    cancel_requested_at = models.DateTimeField(blank=True, null=True)
+    cancel_confirmed_at = models.DateTimeField(blank=True, null=True)
+    cancel_command_id = models.CharField(blank=True, default="", max_length=64)
+    cancel_status = models.CharField(blank=True, default="", max_length=20)
+
+    # وضعیت تأیید آخرین فرمان حرکت: "" دریافتنشده، pending در حال انتظار ack.
+    ack_status = models.CharField(blank=True, default="", max_length=20)
+
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,

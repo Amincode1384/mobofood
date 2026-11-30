@@ -17,6 +17,9 @@ Key rules from the spec:
     silently resend. The stored outcome is checked first.
 """
 
+from datetime import timedelta
+
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -146,9 +149,18 @@ def dispatch_mission(*, mission_uid=None, mission_code=None, robot_id=None,
 
     transport = transport or get_robot_transport()
 
-    # Idempotency: never resend a mission that already has an outcome.
+    # Status gate BEFORE idempotency: a cancelled/failed/completed mission must
+    # never return success:true just because an older command was sent for it.
+    if mission.status not in DISPATCHABLE_STATUSES:
+        raise MissionNotDispatchableError(
+            f"مأموریت در وضعیت {mission.status!r} قابل ارسال نیست."
+        )
+
+    # Idempotency: a confirmed outcome is never sent again. An *unconfirmed*
+    # "sent" outcome means the previous attempt timed out, so a retry may build
+    # a fresh command (queue decides whether retry is allowed).
     prior = transport.outcome_for(str(mission.mission_uid))
-    if prior is not None:
+    if prior is not None and prior.received:
         return {
             "success": True,
             "idempotent_replay": True,
@@ -160,11 +172,6 @@ def dispatch_mission(*, mission_uid=None, mission_code=None, robot_id=None,
             "mission_status": mission.status,
             "message": "این مأموریت پیشتر ارسال شده است؛ فرمان دوباره ارسال نشد.",
         }
-
-    if mission.status not in DISPATCHABLE_STATUSES:
-        raise MissionNotDispatchableError(
-            f"مأموریت در وضعیت {mission.status!r} قابل ارسال نیست."
-        )
 
     try:
         destination_robot = resolve_robot_id(mission, robot_id)
@@ -190,12 +197,22 @@ def dispatch_mission(*, mission_uid=None, mission_code=None, robot_id=None,
     command_id = command["command_id"]
 
     # Mark SENDING before touching the network, in its own transaction.
+    # A mission already claimed by the queue worker keeps its ASSIGNED status;
+    # overwriting it with QUEUED here would make the claim invisible.
+    status_before_send = (
+        mission.status
+        if mission.status in (
+            mission_status.STATUS_QUEUED, mission_status.STATUS_ASSIGNED
+        )
+        else mission_status.STATUS_QUEUED
+    )
     with transaction.atomic():
         Mission.objects.select_for_update().filter(pk=mission.pk).update(
-            status=mission_status.STATUS_QUEUED,
+            status=status_before_send,
             robot_id=destination_robot,
+            last_command_id=command_id,
         )
-        mission.status = mission_status.STATUS_QUEUED
+        mission.status = status_before_send
         mission.robot_id = destination_robot
 
     # Network I/O happens OUTSIDE the DB transaction on purpose. A DB commit
@@ -210,11 +227,13 @@ def dispatch_mission(*, mission_uid=None, mission_code=None, robot_id=None,
         with transaction.atomic():
             Mission.objects.filter(pk=mission.pk).update(
                 status=mission_status.STATUS_FAILED,
+                ack_status="timeout",
                 error_type="timeout",
                 error_message=_MISSION_FAILURE_MESSAGES.get(
                     "timeout",
                     "زمان اجرای مأموریت از حد مجاز عبور کرد.",
                 ),
+                completed_at=timezone.now(),
             )
         _record_transport_failure(exc, "robot_timeout", mission)
         raise DispatchError(
@@ -225,11 +244,13 @@ def dispatch_mission(*, mission_uid=None, mission_code=None, robot_id=None,
         with transaction.atomic():
             Mission.objects.filter(pk=mission.pk).update(
                 status=mission_status.STATUS_FAILED,
+                ack_status="disconnected",
                 error_type="robot_communication_failed",
                 error_message=_MISSION_FAILURE_MESSAGES.get(
                     "robot_communication_failed",
                     "خطای ربات در انجام مأموریت رخ داد.",
                 ),
+                completed_at=timezone.now(),
             )
         _record_transport_failure(exc, "robot_disconnected", mission)
         raise DispatchError(
@@ -273,9 +294,24 @@ def dispatch_mission(*, mission_uid=None, mission_code=None, robot_id=None,
     # SENT: the transport layer accepted the command for delivery.
     # The persisted status must match the returned mission_status: ASSIGNED only
     # when the robot actually received the command; otherwise QUEUED.
+    # Unconfirmed sends get a deadline so the queue can enforce the timeout
+    # instead of claiming the mission again immediately.
+    updates = {
+        "status": mission_status_value,
+        "ack_status": "acknowledged" if received else "pending",
+        "error_type": "",
+        "error_message": "",
+    }
+    if received:
+        updates["next_attempt_at"] = None
+    else:
+        ack_timeout = float(getattr(settings, "ROBOT_ACK_TIMEOUT_SECONDS", 5))
+        updates["next_attempt_at"] = timezone.now() + timedelta(seconds=ack_timeout)
+
     with transaction.atomic():
-        Mission.objects.filter(pk=mission.pk).update(status=mission_status_value)
+        Mission.objects.filter(pk=mission.pk).update(**updates)
         mission.status = mission_status_value
+        mission.ack_status = updates["ack_status"]
 
     return {
         "success": True,

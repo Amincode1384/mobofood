@@ -73,6 +73,29 @@ ROBOT_TRANSPORT_BACKEND = os.environ.get('ROBOT_TRANSPORT_BACKEND', 'memory')
 ROBOT_API_TOKEN = os.environ.get('ROBOT_API_TOKEN', '')
 ROBOT_ACK_TIMEOUT_SECONDS = int(os.environ.get('ROBOT_ACK_TIMEOUT_SECONDS', '5'))
 
+# Mission queue (آیتم ۴۴). Worker مبتنی بر ORM است؛ Celery وابستگی جدیدی نیست.
+MISSION_DEFAULT_ROBOT_ID = os.environ.get('MISSION_DEFAULT_ROBOT_ID', 'RBOT-01')
+MISSION_QUEUE_POLL_SECONDS = float(os.environ.get('MISSION_QUEUE_POLL_SECONDS', '2'))
+MISSION_STALE_AFTER_SECONDS = int(os.environ.get('MISSION_STALE_AFTER_SECONDS', '300'))
+
+# Retry امن (آیتم ۵۳): بهطور پیشفرض خاموش است چون Timeout بهمعنای «دریافت نشدن»
+# فرمان نیست. تنها خطاهای صریحاً قابل تکرار تلاش مجدد میشوند.
+ROBOT_RETRY_ENABLED = os.environ.get('ROBOT_RETRY_ENABLED', '0') not in (
+    '0', 'false', 'False', 'no', ''
+)
+ROBOT_RETRY_MAX_ATTEMPTS = int(os.environ.get('ROBOT_RETRY_MAX_ATTEMPTS', '2'))
+ROBOT_RETRY_BACKOFF_SECONDS = float(os.environ.get('ROBOT_RETRY_BACKOFF_SECONDS', '1'))
+ROBOT_RETRY_BACKOFF_MULTIPLIER = float(
+    os.environ.get('ROBOT_RETRY_BACKOFF_MULTIPLIER', '2')
+)
+
+# Backup خودکار (آیتم ۶۰): مسیر خارج از static/media و سیاست نگهداری.
+BACKUP_DIR = os.environ.get('BACKUP_DIR') or str(BASE_DIR / 'backups')
+BACKUP_RETENTION_DAYS = int(os.environ.get('BACKUP_RETENTION_DAYS', '30'))
+BACKUP_AUTO_INTERVAL_SECONDS = int(
+    os.environ.get('BACKUP_AUTO_INTERVAL_SECONDS', str(24 * 3600))
+)
+
 # تعداد کل میزهای سالن: تنها منبع حقیقت برای شماره میزهای ۱ تا ۶۴
 # (TABLE_01 .. TABLE_64). اعتبارسنجی، دیسپچ مأموریت، ربات و رابط کاربری
 # همگی باید از این مقدار بخوانند و آن را هاردکد نکنند.
