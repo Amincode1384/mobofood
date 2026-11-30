@@ -2091,54 +2091,35 @@ def cancel_mission(request, mission_uid):
     except (json.JSONDecodeError, TypeError):
         data = {}
 
+    from .mission_cancel import CancelError, cancel_mission as cancel_service
+
     try:
-        mission = Mission.objects.select_for_update().get(mission_uid=mission_uid)
-    except Mission.DoesNotExist:
+        result = cancel_service(
+            mission_uid=mission_uid,
+            reason=data.get("reason") or "",
+        )
+    except CancelError as exc:
         return JsonResponse(
-            {"success": False, "error": "مأموریت پیدا نشد."},
-            status=404
+            {"success": False, "code": exc.code, "error": exc.message},
+            status=exc.http_status,
         )
 
-    if not mission_status.can_transition(mission.status, Mission.STATUS_CANCELLED):
-        return JsonResponse(
-            {
-                "success": False,
-                "error": (
-                    f"لغو از وضعیت {mission.status!r} غیرمجاز است. "
-                    f"فقط مأموریت‌های pending/queued/assigned/in_progress قابل لغو هستند."
-                ),
-            },
-            status=409
-        )
-
-    mission.status = Mission.STATUS_CANCELLED
-    if data.get("reason"):
-        mission.error_message = str(data["reason"] or "").strip()
-    mission.completed_at = timezone.now()
-    mission.save(update_fields=[
-        "status",
-        "error_message",
-        "completed_at",
-    ])
-
+    # رویداد لغو — هم برای لغو نهایی و هم برای لغوِ ارسالشده ولی تأییدنشده.
     broadcast_order_event(
         "mission_updated",
         {
-            "mission_code": mission.mission_code,
-            "mission_uid": str(mission.mission_uid),
-            "status": mission.status,
-            "robot_id": mission.robot_id,
-            "order_id": mission.order_id,
-            "cancelled": True,
+            "mission_code": result["mission_code"],
+            "mission_uid": result["mission_uid"],
+            "status": result["status"],
+            "robot_id": result["robot_id"],
+            "order_id": result["order_id"],
+            "cancelled": result["status"] == Mission.STATUS_CANCELLED,
+            "cancel_status": result["cancel_status"],
+            "cancel_confirmed": result["confirmed"],
         },
     )
 
-    return JsonResponse({
-        "success": True,
-        "mission_code": mission.mission_code,
-        "status": mission.status,
-        "message": "مأموریت لغو شد.",
-    })
+    return JsonResponse(result, status=200)
 
 
 # =========================================================

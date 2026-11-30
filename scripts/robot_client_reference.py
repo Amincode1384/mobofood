@@ -18,6 +18,7 @@ Protocol (see restaurant/robot_consumer.py and MISSION_API_DOCS.md §10):
                     {"event":"completed","command_id":...,"mission_id":...,"status":"completed"}
                     {"event":"reject","command_id":...,"mission_id":...,"status":"rejected",
                                      "error_code":...,"error_message":...}
+                    {"event":"cancel_ack","command_id":...,"mission_id":...,"status":"accepted"}
                     {"event":"ping"}
 
 Required robot fields in every report: command_id + mission_id (both come from
@@ -62,18 +63,45 @@ async def _report(ws, event, command, status, **extra):
     print(f"  -> {event}: {status}")
 
 
-async def _handle_command(ws, command, auto):
-    print(f"  <- command {command.get('command_id')} "
-          f"{command.get('command_type')} -> {command.get('destination_id')}")
+async def _handle_command(ws, command, auto, seen=None, state=None):
+    command_id = command.get("command_id")
+    command_type = command.get("command_type")
+    print(f"  <- command {command_id} "
+          f"{command_type} -> {command.get('destination_id')}")
+    if state is None:
+        state = {"stage": "accepted", "cancelled": False}
+
+    # فرمان لغو (آیتم ۴۷): حرکت جاری متوقف و پاسخ لغو ارسال میشود.
+    if command_type == "CANCEL":
+        state["cancelled"] = True
+        await _report(ws, "cancel_ack", command, "accepted")
+        return
+
+    # دریافت تکراری همان command_id (آیتم ۵۳-D): دوباره اجرا نمیشود؛ فقط
+    # همان مرحلهٔ فعلی دوباره گزارش میشود تا سرور بتواند تشخیص دهد.
+    if seen is not None and command_id in seen:
+        print("     (duplicate command_id: NOT re-executing)")
+        await _report(ws, "status", command, state.get("stage", "accepted"))
+        return
+    if seen is not None:
+        seen.add(command_id)
+
     if not auto:
         # Real firmware: enqueue motion, then report progress as it happens.
         print("     (manual mode: not auto-reporting; pass --auto to simulate)")
         return
     await _report(ws, "ack", command, "accepted")
+    state["stage"] = "accepted"
     await asyncio.sleep(0.2)
+    if state.get("cancelled"):
+        return
     await _report(ws, "status", command, "in_progress")
+    state["stage"] = "in_progress"
     await asyncio.sleep(0.5)
+    if state.get("cancelled"):
+        return
     await _report(ws, "completed", command, "completed")
+    state["stage"] = "completed"
 
 
 async def run(host, robot_id, token, tls, auto):
@@ -81,6 +109,10 @@ async def run(host, robot_id, token, tls, auto):
     url = f"{scheme}://{host}/ws/robots/{robot_id}/?token={token}"
     print(f"Connecting to {scheme}://<host>/ws/robots/{robot_id}/ (token hidden)")
     async with websockets.connect(url) as ws:
+        # command_id های دریافتی + وضعیت حرکت جاری (برای Idempotency و لغو).
+        seen_command_ids = set()
+        state = {"stage": "accepted", "cancelled": False}
+
         async def reader():
             async for raw in ws:
                 msg = json.loads(raw)
@@ -88,7 +120,10 @@ async def run(host, robot_id, token, tls, auto):
                 if event == "connected":
                     print(f"  <- connected as {msg.get('robot_id')}")
                 elif event == "command":
-                    await _handle_command(ws, msg.get("command") or {}, auto)
+                    await _handle_command(
+                        ws, msg.get("command") or {}, auto,
+                        seen_command_ids, state,
+                    )
                 elif event == "ack_received":
                     print(f"  <- server ack_received: {msg.get('status')}")
                 elif event == "pong":

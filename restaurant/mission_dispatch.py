@@ -156,6 +156,13 @@ def dispatch_mission(*, mission_uid=None, mission_code=None, robot_id=None,
             f"مأموریت در وضعیت {mission.status!r} قابل ارسال نیست."
         )
 
+    # لغوِ درخواستشده (تأییدشده یا در انتظار پاسخ) هیچ فرمان جدیدی نمیپذیرد؛
+    # وگرنه ربات میتوانست بعد از CANCEL دوباره حرکت کند.
+    if mission.cancel_status in ("requested", "confirmed"):
+        raise MissionNotDispatchableError(
+            "برای این مأموریت لغو درخواست شده است؛ ارسال فرمان جدید مجاز نیست."
+        )
+
     # Idempotency: a confirmed outcome is never sent again. An *unconfirmed*
     # "sent" outcome means the previous attempt timed out, so a retry may build
     # a fresh command (queue decides whether retry is allowed).
@@ -178,12 +185,18 @@ def dispatch_mission(*, mission_uid=None, mission_code=None, robot_id=None,
     except DispatchError:
         raise
 
+    # Idempotency برای تلاش مجدد: اگر ارسال قبلی تأیید نشده باشد (timeout /
+    # قطع ارتباط)، همان command_id قبلی دوباره استفاده میشود تا ربات دریافت
+    # تکراری همان عملیات را تشخیص دهد و حرکت دوباره اجرا نشود (آیتم ۵۳-D).
+    prior_command_id = str(getattr(mission, "last_command_id", "") or "") or None
+
     # Validate destination from DB (server-authoritative).
     try:
         command = build_move_command(
             mission_uid=mission.mission_uid,
             robot_id=destination_robot,
             destination_table=mission.destination_table,
+            command_id=prior_command_id,
             parameters=parameters or {},
         )
     except InvalidDestinationError as exc:

@@ -93,6 +93,15 @@ class RobotConsumer(AsyncJsonWebsocketConsumer):
             command_id = content.get("command_id")
             status = (content.get("status") or event).lower()
             await self._handle_ack(command_id, status, content)
+        elif event in ("cancel_ack", "cancel_rejected"):
+            # پاسخ ربات به فرمان CANCEL (آیتم ۴۷): از همان مسیر _handle_ack
+            # میگذرد تا اگر command_id با cancel_command_id هم خوان بود،
+            # به بخش لغو برود؛ در غیر این صورت بهعنوان گزارش نامعتبر رد میشود.
+            command_id = content.get("command_id")
+            status = content.get("status") or (
+                "accepted" if event == "cancel_ack" else "rejected"
+            )
+            await self._handle_ack(command_id, str(status).lower(), content)
         elif event == "ping":
             await self.send_json({"event": "pong"})
 
@@ -153,6 +162,25 @@ class RobotConsumer(AsyncJsonWebsocketConsumer):
             return
 
         transport = get_robot_transport()
+
+        # پاسخ مربوط به فرمان CANCEL است (نه فرمان حرکت).
+        cancel_command_id = str(getattr(mission, "cancel_command_id", "") or "")
+        if cancel_command_id and str(command_id) == cancel_command_id:
+            await self._handle_cancel_ack(transport, mission, command_id, status, content)
+            return
+
+        # پاسخ دیرهنگام پس از Timeout (آیتم ۵۳): فرمان قبلاً timeout شده و
+        # مأموریت failed است، اما ربات همان command_id را گزارش میکند. این
+        # پاسخ واقعی است (فرمان به ربات رسیده بود) و باید وضعیت واقعی را
+        # اصلاح کند؛ بهعنوان duplicate رد نمیشود. فقط برای همان
+        # last_command_id مجاز است تا گزارش مأموریت دیگری اعمال نشود.
+        late_report = (
+            mission.status == mission_status.STATUS_FAILED
+            and str(getattr(mission, "ack_status", "") or "") == "timeout"
+            and str(command_id or "")
+            == str(getattr(mission, "last_command_id", "") or "")
+        )
+
         previous = transport.outcome_for(mission_uid)
         if previous is not None:
             if str(previous.command_id) != str(command_id):
@@ -171,7 +199,7 @@ class RobotConsumer(AsyncJsonWebsocketConsumer):
             prev_rank = _REPORT_RANK.get(prev_status, 0)
             new_rank = _REPORT_RANK.get(new_status)
             is_progress = new_rank is not None and new_rank > prev_rank
-            if prev_status in _TERMINAL_REPORTS or not is_progress:
+            if (prev_status in _TERMINAL_REPORTS or not is_progress) and not late_report:
                 await self._reject(
                     "duplicate_response",
                     "پاسخ تکراری برای همین مأموریت.",
@@ -188,13 +216,108 @@ class RobotConsumer(AsyncJsonWebsocketConsumer):
             transport.record_for_mission(mission_uid, outcome)
 
         new_status = self._map_status(status, outcome)
-        if new_status and mission_status.can_transition(mission.status, new_status):
-            await self._update_mission(mission_uid, new_status, self.robot_id)
+        if new_status and (
+            mission_status.can_transition(mission.status, new_status)
+            or late_report
+        ):
+            await self._update_mission(
+                mission_uid, new_status, self.robot_id, late=late_report,
+            )
 
         await self.send_json({
             "event": "ack_received", "command_id": str(command_id),
             "status": status, "mission_status": new_status,
         })
+
+    async def _handle_cancel_ack(self, transport, mission, command_id, status, content):
+        """پردازش پاسخ ربات برای فرمان لغو (CANCEL)."""
+        mission_uid = str(mission.mission_uid)
+        previous = transport.cancel_outcome_for(mission_uid)
+        if previous is not None:
+            prev_status = str(previous.status or "sent").lower()
+            new_status = str(status or "").lower()
+            prev_rank = _REPORT_RANK.get(prev_status, 0)
+            new_rank = _REPORT_RANK.get(new_status)
+            is_progress = new_rank is not None and new_rank > prev_rank
+            if prev_status in _TERMINAL_REPORTS or not is_progress:
+                await self._reject(
+                    "duplicate_response",
+                    "پاسخ تکراری برای فرمان لغو.",
+                    mission_uid=mission_uid,
+                )
+                return
+
+        outcome = transport.acknowledge(
+            command_id=command_id, robot_id=self.robot_id, status=status,
+            error_code=content.get("error_code"),
+            error_message=content.get("error_message"),
+        )
+        if hasattr(transport, "record_cancel_outcome"):
+            transport.record_cancel_outcome(mission_uid, outcome)
+
+        accepted = bool(outcome.received and outcome.accepted)
+        if accepted:
+            new_status = await self._confirm_cancel(
+                mission_uid, content.get("error_message") or "",
+            )
+        else:
+            await self._fail_cancel(
+                mission_uid, content.get("error_message") or "",
+            )
+            new_status = None
+
+        await self.send_json({
+            "event": "ack_received", "command_id": str(command_id),
+            "status": status, "mission_status": new_status,
+            "cancel": True, "cancel_confirmed": accepted,
+        })
+
+    @database_sync_to_async
+    def _confirm_cancel(self, mission_uid, fallback_message=""):
+        """تأیید لغوِ توسط ربات → وضعیت نهایی cancelled."""
+        from django.utils import timezone
+
+        try:
+            mission = Mission.objects.get(mission_uid=mission_uid)
+        except Mission.DoesNotExist:
+            return None
+
+        if mission.status in mission_status.FINAL_STATUSES:
+            # مأموریت قبلاً به وضعیت نهایی رسیده؛ لغو دیگر قابل اعمال نیست.
+            Mission.objects.filter(pk=mission.pk).update(cancel_status="failed")
+            mission.cancel_status = "failed"
+            return mission.status
+
+        now = timezone.now()
+        Mission.objects.filter(pk=mission.pk).update(
+            status=mission_status.STATUS_CANCELLED,
+            cancel_status="confirmed",
+            cancel_confirmed_at=now,
+            completed_at=now,
+            next_attempt_at=None,
+            error_type="",
+            error_message=mission.cancel_reason or fallback_message,
+        )
+        mission.status = mission_status.STATUS_CANCELLED
+        mission.cancel_status = "confirmed"
+        return mission.status
+
+    @database_sync_to_async
+    def _fail_cancel(self, mission_uid, message=""):
+        """رد لغو توسط ربات → مأموریت در وضعیت قبلی میماند."""
+        try:
+            mission = Mission.objects.get(mission_uid=mission_uid)
+        except Mission.DoesNotExist:
+            return
+        Mission.objects.filter(pk=mission.pk).update(cancel_status="failed")
+        mission.cancel_status = "failed"
+        if message:
+            self._record_error(
+                level="WARNING",
+                code="cancel_rejected",
+                message=str(message),
+                mission_uid=mission_uid,
+            )
 
     @staticmethod
     def _map_status(status, outcome):
@@ -219,12 +342,31 @@ class RobotConsumer(AsyncJsonWebsocketConsumer):
             return None
 
     @database_sync_to_async
-    def _update_mission(self, mission_uid, new_status, robot_id):
+    def _update_mission(self, mission_uid, new_status, robot_id, late=False):
         try:
             m = Mission.objects.get(mission_uid=mission_uid)
         except Mission.DoesNotExist:
             return
         m.status = new_status
+        fields = ["status", "robot_id"]
         if new_status == mission_status.STATUS_ASSIGNED and not m.robot_id:
             m.robot_id = robot_id
-        m.save(update_fields=["status", "robot_id"])
+        if late:
+            # گزارش دیرهنگام: وضعیت قبلی مصنوعی (timeout) بود؛ حالا ربات
+            # نتیجه واقعی را گزارش کرده است. خطا پاک و وضعیت واقعی اعمال میشود.
+            m.ack_status = "acknowledged"
+            m.error_type = ""
+            m.error_message = ""
+            fields += ["ack_status", "error_type", "error_message"]
+            record_system_error(
+                level="WARNING",
+                source="websocket",
+                code="late_ack",
+                message=(
+                    f"گزارش دیرهنگام ربات پس از Timeout: status={new_status}"
+                ),
+                mission_uid=str(m.mission_uid),
+                robot_id=robot_id or "",
+                path=f"ws/robots/{robot_id}",
+            )
+        m.save(update_fields=fields)

@@ -30,7 +30,9 @@ from .table_config import (
 
 PROTOCOL_VERSION = "1.0"
 COMMAND_TYPE_MOVE_TO_TABLE = "MOVE_TO_TABLE"
+COMMAND_TYPE_CANCEL = "CANCEL"
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({PROTOCOL_VERSION})
+SUPPORTED_COMMAND_TYPES = frozenset({COMMAND_TYPE_MOVE_TO_TABLE, COMMAND_TYPE_CANCEL})
 
 TABLE_PREFIX = "TABLE_"
 # نام قدیمی برای سازگاری؛ مقدار آن از FLOOR_TOTAL_TABLES خوانده میشود.
@@ -145,6 +147,53 @@ def build_move_command(*, mission_uid, robot_id, destination_table, parameters=N
     }
 
 
+def build_cancel_command(*, mission_uid, robot_id, command_id=None,
+                         created_at=None, protocol_version=PROTOCOL_VERSION):
+    """
+    ساخت فرمان-standard لغو (CANCEL) برای یک مأموریت ارسالشده به ربات.
+
+   mission_uid : UUID مأموریت
+    robot_id   : شناسهٔ ربات مقصد
+    command_id : شناسه فرمان (اختیاری، تا تلاشها یک شناسه preservation داشت)
+    """
+    if protocol_version not in SUPPORTED_PROTOCOL_VERSIONS:
+        raise UnsupportedProtocolVersionError(
+            f"نسخهٔ قرارداد پشتیبانی نشد: {protocol_version!r}"
+        )
+
+    mission_uid_str = str(mission_uid or "").strip()
+    if not mission_uid_str:
+        raise CommandValidationError("mission_id (mission_uid) نمیتواند خالی باشد.")
+    try:
+        uuid.UUID(mission_uid_str)
+    except (ValueError, AttributeError, TypeError):
+        raise CommandValidationError(f"mission_id یک UUID معتبر نیست: {mission_uid_str!r}")
+
+    robot_id_str = str(robot_id or "").strip()
+    if not robot_id_str:
+        raise CommandValidationError("robot_id نمیتواند خالی باشد.")
+
+    if created_at is None:
+        created_at = datetime.now(dt_timezone.utc)
+    if isinstance(created_at, datetime):
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=dt_timezone.utc)
+        created_at_str = created_at.isoformat()
+    else:
+        created_at_str = str(created_at)
+
+    return {
+        "protocol_version": protocol_version,
+        "command_id": str(command_id or uuid.uuid4()),
+        "robot_id": robot_id_str,
+        "command_type": COMMAND_TYPE_CANCEL,
+        "mission_id": mission_uid_str,
+        "destination_id": "",
+        "created_at": created_at_str,
+        "parameters": {},
+    }
+
+
 def validate_command(command):
     """اعتبارسنجی ساختار یک فرمان دریافتی/ارسالشده. در صورت خطا raise میکند."""
     if not isinstance(command, dict):
@@ -163,10 +212,19 @@ def validate_command(command):
             f"نسخهٔ قرارداد پشتیبانی نشد: {command['protocol_version']!r}"
         )
 
-    if command["command_type"] != COMMAND_TYPE_MOVE_TO_TABLE:
+    if command["command_type"] not in SUPPORTED_COMMAND_TYPES:
         raise CommandValidationError(
             f"command_type نامعتبر: {command['command_type']!r}"
         )
+
+    # move به destination_id معتبر نیاز دارد؛ cancel destination_id خالی میپذیرد.
+    if command["command_type"] == COMMAND_TYPE_MOVE_TO_TABLE:
+        from_destination_id(command["destination_id"])
+    elif command["command_type"] == COMMAND_TYPE_CANCEL:
+        if command.get("destination_id") not in (None, ""):
+            raise CommandValidationError(
+                f"فرمان لغو نباید destination_id داشته باشد: {command['destination_id']!r}"
+            )
 
     if not str(command["robot_id"] or "").strip():
         raise CommandValidationError("robot_id نمیتواند خالی باشد.")
@@ -180,8 +238,6 @@ def validate_command(command):
         uuid.UUID(str(command["mission_id"]))
     except (ValueError, AttributeError, TypeError):
         raise CommandValidationError("mission_id یک UUID معتبر نیست.")
-
-    from_destination_id(command["destination_id"])
 
     if not isinstance(command["parameters"], dict):
         raise CommandValidationError("parameters باید یک شیء (dict) باشد.")
