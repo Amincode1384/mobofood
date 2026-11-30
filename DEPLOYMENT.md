@@ -87,14 +87,14 @@ npx wscat -c "ws://localhost:8000/ws/robots/RBOT-01/?token=<ROBOT_API_TOKEN>"
 
 ---
 
-## ۶. بکاپ و بازیابی (دستی و اختیاری)
+## ۶. بکاپ و بازیابی (دستی، اختیاری و بدون وابستگی جدید)
 
-تصمیم کاربر: **بکاپ در این مرحله لازم نیست**. بنابراین هیچ زمان‌بندی، cron،
-routine یا job خودکاری وجود ندارد و بکاپ در مسیر بحرانی استقرار قرار نگرفته است.
-فرمان زیر فقط زمانی اجرا می‌شود که خودتان صدا بزنید:
+بکاپ در مسیر بحرانی استقرار قرار ندارد و **هیچ cron/job خودکاری بهصورت پیشفرض
+اجرا نمیشود**؛ زمان‌بند فقط با فرمان صریح (یا Task Scheduler سیستمعامل) بالا
+میآید:
 
 ```bash
-# بکاپ کامل خصوصی (پیش‌فرض: backups/backup_<تاریخ>_<زمان>.json)
+# بکاپ کامل خصوصی (پیش‌فرض: backups/backup_<تاریخ>_<زمان>_<میکروثانیه>.json)
 python manage.py backup_db
 
 # مسیر دلخواه
@@ -103,6 +103,15 @@ python manage.py backup_db --output /path/to/backup.json
 # بکاپ ناشناس‌‌شده برای اشتراک‌گذاری (تلفن ماسک، نام/توکن‌ها پاک)
 # توجه: این نسخه برای Restore کامل مناسب نیست.
 python manage.py backup_db --anonymize
+
+# سیاست نگهداری (پیشفرض BACKUP_RETENTION_DAYS=30؛ 0 یعنی بدون حذف)
+python manage.py backup_db --retention-days 7
+python manage.py backup_db --no-prune
+
+# زمان‌بند: یک بار (برای cron/Task Scheduler) یا حلقهٔ دائم
+python manage.py run_backup_scheduler --once
+python manage.py run_backup_scheduler --once --force
+python manage.py run_backup_scheduler            # حلقهٔ دائم
 ```
 
 ویژگی‌های فرمان:
@@ -111,19 +120,32 @@ python manage.py backup_db --anonymize
 - خروجی به یک فایل موقت در همان پوشه نوشته، اعتبارسنجی، و سپس با
   `os.replace` به‌صورت **اتمی** جابه‌جا می‌شود؛ در صورت خطا هیچ فایل ناقصی
   باقی نمی‌ماند و پیام خطای فارسی داده می‌شود.
+- **قفل فایلی** جلوی اجرای همزمان دو بکاپ را می‌گیرد (قفل کنه پس از
+  `BACKUP_LOCK_STALE_SECONDS` بازپس گرفته می‌شود) و روی فایل موجود هرگز
+  بازنویسی نمی‌کند (نام یکتا با میکروثانیه).
+- snapshot داخل تراکنش گرفته می‌شود تا خروجی ناهمگن (خواندن حین نوشتن) ندهد.
 - فایل دیتابیس نبودن → خطا قبل از نوشتن؛ غیبت فایل بکاپ ساخته نمی‌شود.
 - فقط SQLite پشتیبانی می‌شود (مطابق تنظیمات فعلی، `DB_NAME` با پیش‌فرض
   `BASE_DIR/db.sqlite3`).
 - `sessions` و `admin` (شامل لاگ‌های ادمین) عمداً از بکاپ حذف می‌شوند.
+- خطاها در `backups/backup.log` و `SystemErrorLog` ثبت می‌شوند؛ فایل قدیمیتر
+  از `BACKUP_RETENTION_DAYS` با `prune` حذف می‌شود.
 - خروجی در `.gitignore` قرار دارد (`backups/` و `backup_*.json`) و هرگز commit نمی‌شود.
 
-بازیابی:
+بازیابی (همیشه با تأیید صریح):
 
 ```bash
 # ۱) هر دو پردازش را متوقف کنید (نوشتن همزمان به SQLite ممنوع)
-python manage.py loaddata backups/backup_2026-11-22_101500.json
+# ۲) بازیابی؛ بدون --confirm اجرا نمی‌شود
+python manage.py restore_db --input backups/backup_2026-11-22_101500.json --confirm
+
+# قبل از بازنویسی، نسخهٔ امنیتی خودکار ساخته می‌شود (prerestore_*.json)
+# و در صورت شکست loaddata، همان نسخه جایگزین می‌شود.
 python manage.py migrate --noinput   # در صورت نیاز به ساختار جدید
 ```
+
+`restore_db` فایل ورودی را پیش از هر نوشتنی اعتبارسنجی می‌کند (JSON لیست،
+ساختار ردیف، وجود مدلها)؛ فایل خراب یا ناشناخته هیچ تغییری اعمال نمی‌کند.
 
 نکته: ردیف‌های سفارش شامل نام و تلفن مشتری (PII) هستند. فایل بکاپ را خصوصی
 نگه دارید، در Git یا پیام‌رسان‌ها قرار ندهید و برای اشتراک از `--anonymize`

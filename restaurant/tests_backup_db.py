@@ -9,6 +9,7 @@
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -128,3 +129,150 @@ class BackupDbCommandTests(TestCase):
                 call_command("backup_db", output=str(self.out), verbosity=0)
         self.assertIn("SQLite", str(ctx.exception))
         self.assertFalse(self.out.exists())
+
+    # 8) هرگز روی فایل موجود بازنویسی نمیشود
+    def test_existing_output_file_is_never_overwritten(self):
+        self.out.write_text("ORIGINAL", encoding="utf-8")
+        with self.assertRaises(CommandError) as ctx:
+            call_command("backup_db", output=str(self.out), verbosity=0)
+        self.assertIn("بازنویسی نمیشود", str(ctx.exception))
+        self.assertEqual(self.out.read_text(encoding="utf-8"), "ORIGINAL")
+
+
+class BackupLockAndRetentionTests(TestCase):
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp_dir.cleanup)
+        self.directory = Path(self.tmp_dir.name)
+
+    def _make_old_backup(self, name="backup_old.json", days=10):
+        path = self.directory / name
+        path.write_text("[]", encoding="utf-8")
+        old = time.time() - days * 86400
+        os.utime(path, (old, old))
+        return path
+
+    # 9) قفل فایلی: اجرای همزمان دو بکاپ رد میشود
+    def test_second_backup_is_rejected_while_lock_is_held(self):
+        lock = self.directory / "backup.lock"
+        lock.write_text("12345", encoding="utf-8")
+        with override_settings(BACKUP_DIR=str(self.directory)):
+            with self.assertRaises(CommandError) as ctx:
+                call_command("backup_db", verbosity=0)
+        self.assertIn("در حال اجراست", str(ctx.exception))
+        self.assertEqual(
+            list(self.directory.glob("backup_*.json")), [],
+            "با وجود قفل، فایل بکاپ ساخته نشده است",
+        )
+
+    # 10) سیاست نگهداری: فایل قدیمی حذف، فایل جدید نگه داشته میشود
+    def test_retention_prunes_old_backups(self):
+        old = self._make_old_backup()
+        with override_settings(BACKUP_DIR=str(self.directory)):
+            call_command("backup_db", verbosity=0, retention_days=3)
+        self.assertFalse(old.exists(), "فایل قدیمیتر از سیاست نگهداری حذف نشد")
+        self.assertEqual(len(list(self.directory.glob("backup_*.json"))), 1)
+
+    # 11) --no-prune هیچ فایلی را حذف نمیکند
+    def test_no_prune_keeps_old_backups(self):
+        old = self._make_old_backup()
+        with override_settings(BACKUP_DIR=str(self.directory)):
+            call_command(
+                "backup_db", verbosity=0, retention_days=3, no_prune=True,
+            )
+        self.assertTrue(old.exists())
+        self.assertEqual(len(list(self.directory.glob("backup_*.json"))), 2)
+
+    # 12) زمانبند: --once یک بکاپ میسازد و بار دوم (بدون --force) صرفهجویی میکند
+    def test_scheduler_once_creates_backup_then_skips_when_fresh(self):
+        with override_settings(
+            BACKUP_DIR=str(self.directory),
+            BACKUP_AUTO_INTERVAL_SECONDS=86400,
+        ):
+            call_command("run_backup_scheduler", "--once", verbosity=0)
+            first = list(self.directory.glob("backup_*.json"))
+            self.assertEqual(len(first), 1)
+
+            call_command("run_backup_scheduler", "--once", verbosity=0)
+            self.assertEqual(
+                len(list(self.directory.glob("backup_*.json"))), 1,
+                "بکاپ تازه نباید دوباره ساخته شود",
+            )
+
+            call_command(
+                "run_backup_scheduler", "--once", "--force", verbosity=0,
+            )
+            self.assertEqual(len(list(self.directory.glob("backup_*.json"))), 2)
+
+
+class RestoreDbCommandTests(TestCase):
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp_dir.cleanup)
+        self.directory = Path(self.tmp_dir.name)
+        self.out = self.directory / "backup.json"
+
+    # 13) بدون --confirm هرگز اجرا نمیشود
+    def test_restore_requires_explicit_confirm(self):
+        self.out.write_text("[]", encoding="utf-8")
+        with override_settings(BACKUP_DIR=str(self.directory)):
+            with self.assertRaises(CommandError) as ctx:
+                call_command("restore_db", input=str(self.out), verbosity=0)
+        self.assertIn("--confirm", str(ctx.exception))
+
+    # 14) فایل خراب → خطا و بدون هیچ تغییری در داده
+    def test_restore_rejects_corrupt_file_without_touching_data(self):
+        Order.objects.create(
+            customer_name="مریم", customer_phone="09351112233",
+            table="TABLE_09", status="new",
+        )
+        self.out.write_text("{ not json", encoding="utf-8")
+        with override_settings(BACKUP_DIR=str(self.directory)):
+            with self.assertRaises(CommandError) as ctx:
+                call_command(
+                    "restore_db", input=str(self.out), confirm=True,
+                    verbosity=0,
+                )
+        self.assertIn("معتبر نیست", str(ctx.exception))
+        self.assertEqual(Order.objects.count(), 1)
+
+    # 15) مدل ناشناخته → خطا پیش از هر نوشتنی
+    def test_restore_rejects_unknown_model(self):
+        self.out.write_text(
+            '[{"model": "restaurant.does_not_exist", "fields": {}}]',
+            encoding="utf-8",
+        )
+        with override_settings(BACKUP_DIR=str(self.directory)):
+            with self.assertRaises(CommandError) as ctx:
+                call_command(
+                    "restore_db", input=str(self.out), confirm=True,
+                    verbosity=0,
+                )
+        self.assertIn("مدل ناشناخته", str(ctx.exception))
+
+    # 16) بازیابی واقعی با --confirm (روی دیتابیس تست؛ در تراکنش تست rollback میشود)
+    def test_confirmed_restore_brings_data_back(self):
+        category = Category.objects.create(name="نوشیدنی")
+        Food.objects.create(category=category, name="چای", price=50000, stock=5)
+        Order.objects.create(
+            customer_name="علی", customer_phone="09121234567",
+            table="TABLE_10", status="new",
+        )
+        with override_settings(BACKUP_DIR=str(self.directory)):
+            call_command("backup_db", output=str(self.out), verbosity=0)
+            self.assertTrue(self.out.is_file())
+
+            Order.objects.all().delete()
+            Food.objects.all().delete()
+            Category.objects.all().delete()
+            self.assertEqual(Order.objects.count(), 0)
+
+            call_command(
+                "restore_db", input=str(self.out), confirm=True, verbosity=0,
+            )
+
+        self.assertEqual(Order.objects.count(), 1)
+        self.assertEqual(Order.objects.first().customer_name, "علی")
+        self.assertEqual(Food.objects.count(), 1)
+        # نسخهٔ امنیتی قبل از بازنویسی ساخته شده است.
+        self.assertTrue(list(self.directory.glob("prerestore_*.json")))
