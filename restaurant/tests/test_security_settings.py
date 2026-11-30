@@ -20,22 +20,42 @@ KNOWN_HARDCODED_KEYS = (
     "django-insecure-bze2os122$95nfei1d9gj-!8ooh@3!zxlb!gq37w$kutmc5sg^",
 )
 
+# شیء Settingsِ زندهٔ فرآیند تست؛ فقط یک بار (پیش از اولین reload) ذخیره میشود.
+# reload خودِ ماژول را تغییر میدهد نه این شیء را؛ بنابراین بازگرداندنِ همین
+# شیء، اصلاحات setup_test_environment (مثل افزودن testserver به
+# ALLOWED_HOSTS) را حفظ میکند. ساختن LazySettings جدید در عوض آن اصلاحات را
+# پاک میکرد و بقیهٔ تستها با خطای DisallowedHost شکست میخوردند.
+_LIVE_WRAPPED = None
+
 
 def _load_settings(env):
     """بارگذاری مجدد settings با محیط دلخواه و بازگرداندن مقدارها."""
-    with patch.dict(os.environ, env, clear=True):
-        module = importlib.reload(importlib.import_module(SETTINGS_MODULE))
-        values = {
-            "DEBUG": module.DEBUG,
-            "PRODUCTION": module.PRODUCTION,
-            "SECRET_KEY": module.SECRET_KEY,
-            "ALLOWED_HOSTS": module.ALLOWED_HOSTS,
-        }
-    # بازگرداندن تنظیمات واقعی فرآیند تست، چون reload ماژول را تغییر داد.
-    importlib.reload(importlib.import_module(SETTINGS_MODULE))
-    from django.conf import settings as django_settings
+    global _LIVE_WRAPPED
 
-    django_settings._wrapped = django_settings.__class__(SETTINGS_MODULE)
+    if _LIVE_WRAPPED is None:
+        # دسترسی به هر تنظیم، LazySettings را setup میکند.
+        _ = settings.DEBUG
+        _LIVE_WRAPPED = settings._wrapped
+
+    module_path = importlib.import_module(SETTINGS_MODULE)
+    try:
+        with patch.dict(os.environ, env, clear=True):
+            module = importlib.reload(module_path)
+            values = {
+                "DEBUG": module.DEBUG,
+                "PRODUCTION": module.PRODUCTION,
+                "SECRET_KEY": module.SECRET_KEY,
+                "ALLOWED_HOSTS": module.ALLOWED_HOSTS,
+            }
+    finally:
+        # بازگرداندن ماژول و تنظیمات زندهٔ فرآیند تست به حالت اصلی، حتی وقتی
+        # reload با استثناء شکست خورد (تستهای fail-fast عمداً وسط راه
+        # exception میدهند و ماژول نیمهکاره نباید بماند).
+        try:
+            importlib.reload(module_path)
+        except Exception:
+            pass
+        settings._wrapped = _LIVE_WRAPPED
     return values
 
 

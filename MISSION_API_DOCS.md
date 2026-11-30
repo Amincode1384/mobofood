@@ -122,6 +122,46 @@ destination_table (1..64) -> TABLE_01 .. TABLE_64
 
 ساخت و اعتبارسنجی فقط از طریق `build_move_command()` و `validate_command()` انجام میشود.
 
+### فرمان لغو (CANCEL) — Movement Command 1.0
+
+```json
+{
+  "protocol_version": "1.0",
+  "command_id": "<uuid>",
+  "robot_id": "RBOT-01",
+  "command_type": "CANCEL",
+  "mission_id": "<mission_uid>",
+  "destination_id": "",
+  "created_at": "2026-12-01T12:00:00+00:00",
+  "parameters": {"reason": "درخواست مشتری"}
+}
+```
+
+- ساخت با `build_cancel_command()` فقط برای مأموریتهایی مجاز است که در وضعیت
+  `pending / queued / assigned / in_progress` باشند؛ برای وضعیتهای نهایی
+  (`completed`/`failed`/`cancelled`) خطای `mission_not_cancellable` (HTTP 409).
+- ربات باید با **همان `command_id`** گزارش `cancel_ack` بفرستد:
+
+  ```json
+  {"event":"cancel_ack","command_id":"<uuid>","mission_id":"<uuid>","status":"accepted"}
+  ```
+
+- نگاشت نتیجه در `restaurant/mission_cancel.py`:
+
+| نتیجه | `cancel_status` | وضعیت مأموریت | پاسخ API |
+|---|---|---|---|
+| تأیید ربات (`cancel_ack`) | `confirmed` | `cancelled` | 200 |
+| بدون پاسخ تا مهلت | `requested` (unconfirmed) | بدون تغییر | 200 با `unconfirmed=true` |
+| ردِ ربات | `failed` | بدون تغییر | 409 (`cancel_rejected`) |
+| عدم تحویل به لایه کانال | `failed` | بدون تغییر | 503 (`cancel_not_delivered`) |
+| مأموریت در وضعیت نهایی | — | بدون تغییر | 409 (`cancel_conflict`) |
+
+- گیت لغو: تا وقتی `cancel_status` برابر `requested` یا `confirmed` است،
+  `dispatch_mission` هیچ فرمان جدیدی نمیفرستد و `mission_queue` مأموریت را
+  claim نمیکند (جلوگیری از حرکت مجدد ربات پس از لغو).
+- ثبت «لغوِ رد شده/ناموفق» داخل `transaction.atomic` انجام نمیشود؛ الگوی
+  `_DeferredError` خطا را بیرون از تراکنش raise میکند تا rollback آن را پاک نکند.
+
 ---
 
 ## ۸. چرخه ارسال و وضعیت
@@ -146,9 +186,30 @@ APIproduct منتظر اتمام حرکت فیزیکی نمیماند.
 ## ۹. Timeout و Retry
 
 - مقدار Timeout: `ROBOT_ACK_TIMEOUT_SECONDS` (پیشفرض ۵ ثانیه).
-- هنگام Timeout مأموریت به `FAILED` با `error_type=timeout` میرود، ولی **ارسال مجدد خودکار نمیشود** چون نمیتوان فرض کرد ربات فرمان را دریافت نکرده است.
--Idempotency: هر مأموریت حداکثر یکبار ارسال میشود (`InMemoryOutcomeStore`کلیدشده با `mission_uid`). درخواست مجدد همان نتیجهٔ قبلی را برمیگرداند (`idempotent_replay=true`).
+- در لایهٔ Channel ارسال هرگز مسدود نمیشود (ارسال و دریافت تأیید دو رویداد
+  جدایند). این مقدار به‌صورت **مهلت** اعمال میشود:
+  - هنگام ارسالِ بدون تأیید، `ack_status=pending` و
+    `next_attempt_at = now + ROBOT_ACK_TIMEOUT_SECONDS` ثبت میشود و وضعیت
+    `QUEUED` میماند (نه `ASSIGNED`).
+  - `mission_queue` فقط مأموریتهایی را claim میکند که مهلتشان سررسیده باشد؛
+    اگر تا آن لحظه تأییدی نرسیده باشد:
+    - `ROBOT_RETRY_ENABLED=false` (پیشفرض) یا اتمام سهمیهٔ
+      `ROBOT_RETRY_MAX_ATTEMPTS` → `failed` با `error_type=timeout` و
+      `ack_status=timeout` و **بدون ارسال مجدد**.
+    - Retry مجاز → همان فرمان با **همان `command_id`** دوباره پخش میشود تا
+      ربات دریافت تکراری را تشخیص دهد و عملیات دوباره اجرا نشود؛
+      `attempts` و `next_attempt_at` بهروزرسانی میشود.
+- `ack_status=timeout` به Consumer اجازه میدهد گزارش دیرهنگام ربات را پس از
+  سقف Timeout بپذیرد (بدون آن، پاسخ واقعیِ ربات نادیده گرفته میشد).
+- گزارشِ همان مرحله یا پس از وضعیت نهایی با `duplicate_response` رد میشود.
+- Idempotency: ارسالِ تکراریِ همان `command_id` برای همان مأموریت تا سررسید
+  مهلت مسدود است؛ درخواست مجددِ مأموریتِ تأییدشده همان نتیجهٔ قبلی را
+  برمیگرداند (`idempotent_replay=true`).
 - پاسخ تکراری (duplicate response) در Consumer ربات شناسایی و رد میشود. یک فرمان میتواند چندین گزارش برای همان `command_id` داشته باشد، ولی فقط گزارشی که مرحله را جلو ببرد معتبر است: `sent → accepted → in_progress → completed`. تکرار همان مرحله یا هر گزارش پس از وضعیت نهایی (`completed`/`rejected`/...) با `duplicate_response` رد میشود.
+- مأموریتی که ربات آن را تأیید کرده (`ack_status=acknowledged`) هرگز به‌عنوان
+  timeout یا `worker_crash` شکست نمیخورد (تشخیص Crash واقعی).
+- محدودیت: outcome store از نوع درونحافظهای است؛ برای چند پردازش مستقل
+  (worker جداگانه از consumer) به store مشترک (مثل Redis) نیاز است.
 
 ---
 

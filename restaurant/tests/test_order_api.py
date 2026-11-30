@@ -5,7 +5,7 @@ from unittest import mock
 import threading
 import uuid
 
-from .models import Category, Food, Order, OrderIdempotencyKey
+from ..models import Category, Food, Order, OrderIdempotencyKey
 
 
 class CreateOrderTableTests(TestCase):
