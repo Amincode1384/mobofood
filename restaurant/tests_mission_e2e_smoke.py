@@ -13,7 +13,9 @@ Run:
   python manage.py test restaurant.tests_mission_e2e_smoke -v 2
 """
 
-from asgiref.sync import async_to_sync
+import asyncio
+
+from asgiref.sync import async_to_sync, sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.test import TestCase, override_settings
 
@@ -52,12 +54,14 @@ class E2ESmokeAutoCycle(TestCase):
             assert connected, "robot WS not connected"
             seen.append(("connected", (await comm.receive_json_from(timeout=2)).get("event")))
 
-            # Kitchen dispatches (sync ORM -> thread), fans out over the channel layer.
-            result = await __import__("asgiref.sync", fromlist=["sync_to_async"]).sync_to_async(
-                dispatch_mission)(mission_uid=mission_uid)
-            seen.append(("dispatch", result.get("command_status")))
+            # Kitchen dispatches with sync ORM. thread_sensitive (پیشفرض)
+            # لازم است تا همان اتصال/تراکنش تست را بگیرد؛ اتصال دوم در thread
+            # جدا با SQLiteِ مشترک خطای "database table is locked" میدهد.
+            dispatch_task = asyncio.ensure_future(
+                sync_to_async(dispatch_mission)(mission_uid=mission_uid)
+            )
 
-            cmd_frame = await comm.receive_json_from(timeout=2)
+            cmd_frame = await comm.receive_json_from(timeout=3)
             command = cmd_frame.get("command") or {}
             seen.append(("command", command.get("destination_id")))
 
@@ -71,6 +75,9 @@ class E2ESmokeAutoCycle(TestCase):
                 })
                 ack = await comm.receive_json_from(timeout=2)
                 seen.append((ev, ack.get("mission_status")))
+
+            result = await dispatch_task
+            seen.append(("dispatch", result.get("command_status")))
 
             await comm.disconnect()
 

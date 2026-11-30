@@ -51,11 +51,14 @@ def ordered_queryset():
 
     فقط مأموریتهایی که زمان تلاش بعدی رسانده است (null یعنی propagated فوراً)
     قابل claim هستند؛ تأخیر retry را از طریق poll interval و این فیلتر فراهم می کند.
-    جلوگیری از ارسال دوبارώνンمة توسط `dispatch_mission` که نتیجه قبلی را از outcome store میخواند (idempotency).
+    جلوگیری از ارسال دوباره توسط dispatch_mission که نتیجه قبلی را از outcome store میخواند (idempotency).
     """
     now = timezone.now()
     return Mission.objects.filter(
         status=ms.STATUS_QUEUED,
+    ).exclude(
+        # لغوِ درخواستشده: دیگر نباید از صف انتخاب شود.
+        cancel_status__in=["requested", "confirmed"],
     ).filter(
         Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now),
     ).order_by("-priority", "queued_at", "created_at", "pk")
@@ -112,6 +115,8 @@ def claim_next(*, worker_id=None, robot_id=None):
         # شرط status در WHERE تنها ضمانت انحصار در SQLite است.
         updated = Mission.objects.filter(
             pk=candidate.pk, status=ms.STATUS_QUEUED
+        ).exclude(
+            cancel_status__in=["requested", "confirmed"]
         ).update(**fields)
         if not updated:
             return None
@@ -119,18 +124,26 @@ def claim_next(*, worker_id=None, robot_id=None):
     return Mission.objects.get(pk=candidate.pk)
 
 
-def mark_failed(mission, *, code, message):
-    """ثبت شکست مأموریت و خطای آن (fail-open در ثبت خطا)."""
+def mark_failed(mission, *, code, message, ack_status=None):
+    """ثبت شکست مأموریت و خطای آن (fail-open در ثبت خطا).
+
+    ``ack_status`` فقط برای Timeout لازم است: تشخیص «گزارش دیرهنگام ربات»
+    در Consumer بر پایهٔ ``ack_status == "timeout"`` است؛ بدون آن، پاسخ
+    واقعیِ ربات پس از سقف Timeoutِ صف نادیده گرفته میشد.
+    """
     safe = sanitize_error_text(str(message or code), 300)
+    values = {
+        "status": ms.STATUS_FAILED,
+        "error_type": str(code)[:50],
+        "error_message": safe,
+        "completed_at": timezone.now(),
+    }
+    if ack_status:
+        values["ack_status"] = str(ack_status)[:20]
     with transaction.atomic():
         Mission.objects.filter(pk=mission.pk).exclude(
             status__in=ms.FINAL_STATUSES
-        ).update(
-            status=ms.STATUS_FAILED,
-            error_type=str(code)[:50],
-            error_message=safe,
-            completed_at=timezone.now(),
-        )
+        ).update(**values)
     record_system_error(
         level="ERROR",
         source="mission",
@@ -142,6 +155,23 @@ def mark_failed(mission, *, code, message):
     )
 
 
+def _acknowledged(mission):
+    """آیا ربات آخرین فرمان را تأیید کرده است؟ (از دید دیتابیس)"""
+    return str(getattr(mission, "ack_status", "") or "") == "acknowledged"
+
+
+def _unconfirmed_send(mission, transport):
+    """آیا آخرین ارسالِ این مأموریت بدون تأیید ربات مانده است؟"""
+    if _acknowledged(mission) or not getattr(mission, "last_command_id", ""):
+        return False
+    if transport is None:
+        return True
+    outcome = transport.outcome_for(str(mission.mission_uid))
+    if outcome is None:
+        return True  # store از پردازش دیگری است؛ به دیتابیس اکتفا میکنیم.
+    return not bool(outcome.received)
+
+
 def recover_stale_claims(*, now=None):
     """
     مأموریتهای claimed/in_progress قدیمی را قابل شناسایی میکند.
@@ -149,6 +179,9 @@ def recover_stale_claims(*, now=None):
     یک Worker پس از Crash نمیتواند مأموریت را آزاد کند؛ بنابراین مأموریت به
     failed با error_type=worker_crash در میآید و NEVER بهصورت خودکار دوباره
     ارسال نمیشود (جلوگیری از اجرای دوبارهٔ فرمان حرکتی).
+
+    مأموریتهایی که ربات فرمان آنها را تأیید کرده (در حال حرکت واقعیاند) و
+    مأموریتهای لغوِ درخواستشده از این چرخه معافاند.
     """
     now = now or timezone.now()
     stale_after = int(_setting("MISSION_STALE_AFTER_SECONDS", 300))
@@ -157,16 +190,22 @@ def recover_stale_claims(*, now=None):
         status__in=[ms.STATUS_ASSIGNED, ms.STATUS_IN_PROGRESS],
         last_attempt_at__isnull=False,
         last_attempt_at__lte=threshold,
-    )
+    ).exclude(cancel_status__in=["requested", "confirmed", "failed"])
     recovered = []
     for mission in stale:
+        if _acknowledged(mission):
+            continue  # ربات رسیده است؛ مأموریت واقعاً در حال اجراست.
         mark_failed(mission, code="worker_crash", message="Worker crash detected")
         recovered.append(mission.mission_uid)
     return recovered
 
 
 def run_once(*, worker_id="queue-1", robot_id=None, transport=None):
-    """یک دور کامل صف: recovery → enqueue → claim → dispatch."""
+    """یک دور کامل صف: recovery → enqueue → claim → (Timeout) → dispatch."""
+    if transport is None:
+        from .robot_transport import get_robot_transport
+        transport = get_robot_transport()
+
     enqueued = enqueue_pending()
     recovered = recover_stale_claims()
     mission = claim_next(worker_id=worker_id, robot_id=robot_id)
@@ -176,6 +215,29 @@ def run_once(*, worker_id="queue-1", robot_id=None, transport=None):
             "recovered": len(recovered), "success": False,
         }
 
+    retry_enabled = bool(_setting("ROBOT_RETRY_ENABLED", False))
+    max_attempts = int(_setting("ROBOT_RETRY_MAX_ATTEMPTS", 2))
+
+    # Timeout (آیتم ۵۳): آخرین فرمان تأیید نشده است. اگر Retry مجاز نباشد یا
+    # سهمیهٔ تلاش تمام شده باشد، مأموریت به timeout میرود و هرگز دوباره
+    # ارسال نمیشود (فرمان ممکن است به ربات رسیده باشد).
+    if _unconfirmed_send(mission, transport):
+        attempts = int(mission.attempts or 0)
+        # تلاش فعلی (attempts) همان claimی است که همین حالا گرفته شده؛
+        # تا وقتی ≤ سهمیه باشد یک بار دیگر فرمان ساخته میشود.
+        if not (retry_enabled and attempts <= max_attempts):
+            mark_failed(
+                mission, code="timeout",
+                message="پاسخ ربات در پنجرهٔ Timeout دریافت نشد؛ "
+                        "ارسال مجدد خودکار انجام نشد.",
+                ack_status="timeout",
+            )
+            return {
+                "claimed": True, "enqueued": enqueued, "recovered": len(recovered),
+                "success": False, "code": "timeout", "timed_out": True,
+                "mission_uid": str(mission.mission_uid),
+            }
+
     try:
         result = dispatch_mission(
             mission_uid=mission.mission_uid,
@@ -183,9 +245,10 @@ def run_once(*, worker_id="queue-1", robot_id=None, transport=None):
             transport=transport,
         )
     except DispatchError as exc:
-        retryable = {"robot_timeout", "robot_disconnected", "transport_error"}
-        max_attempts = int(_setting("ROBOT_RETRY_MAX_ATTEMPTS", 2))
-        retry_enabled = bool(_setting("ROBOT_RETRY_ENABLED", False))
+        # «robot_timeout» عمداً غایب است: Timeout یعنی فرمان ممکن است به ربات
+        # رسیده باشد؛ ارسال مجدد کورکورانه میتواند حرکت را دوباره اجرا کند.
+        # فقط خطاهایی که تحویل را رد کردهاند قابل تکرارند.
+        retryable = {"robot_disconnected", "transport_error"}
         should_retry = (
             retry_enabled
             and exc.code in retryable
