@@ -144,16 +144,9 @@ function hideLoader() {
     loader.classList.add("hidden");
     stop3DLoaderShape();
 
-    // Onboarding gate, in order:
-    // 1) if we don't know who's ordering yet -> ask for name/phone
-    // 2) once we do (or already did) -> make sure a seat is chosen
-    //    before letting them loose on the menu.
-    const savedUser = localStorage.getItem("lumenUser");
-    if (!savedUser) {
-        openAuthOverlay();
-    } else {
-        maybeOpenSeatGate();
-    }
+    // هیچ هویتی ذخیره نمیشود: هر بار که سایت باز شود همان صفحهٔ ورود
+    // با فیلد اسمِ خالی نشان داده میشود تا کاربر هر بار اسم تازه وارد کند.
+    openAuthOverlay();
 }
 
 function spawnLoaderParticles() {
@@ -236,12 +229,12 @@ function stop3DLoaderShape() {
 
 
 // ==========================================================
-// AUTH GATE (name for the invoice + optional phone, so returning
-// customers on the same device/phone number don't have to retype)
+// AUTH GATE — هر ورود = یک اسم تازه
+// هیچ اسمی در مرورگر یا سایت ذخیره نمیشود؛ هویت فقط برای همین
+// بازدید (در حافظهٔ صفحه) نگه داشته میشود و با رفرش پاک میشود.
 // ==========================================================
 
-const CUSTOMER_CHECK_URL = "/api/customer/check/";
-let phoneCheckTimer = null;
+let currentUserIdentity = null;
 
 // --- اعتبارسنجی زندهٔ شمارهٔ تلفن (همان قواعد سمت سرور) ---
 // هدف: خطای قالب شماره فقط هنگامِ تایپ گفته شود، هرگز در مرحلهٔ
@@ -308,16 +301,16 @@ function initAuthGate() {
     const form = document.getElementById("authForm");
     if (!overlay) return;
 
-    // Same-device recognition: localStorage survives across sessions
-    // (unlike sessionStorage), so a returning visitor on this same
-    // browser never sees the name/phone form again — they go straight
-    // to the seat gate instead (handled in hideLoader()).
-    const saved = localStorage.getItem("lumenUser");
-    if (saved) {
-        try {
-            applyUserIdentity(JSON.parse(saved));
-        } catch (e) { /* fall through to showing the form */ }
-    }
+    // هیچ هویت ذخیره‌شده‌ای خوانده نمیشود؛ همیشه فرمِ خالی نشان داده میشود.
+    // کلید قدیمی که در نسخه‌های قبل در localStorage ذخیره میشد هم پاک میشود.
+    try { localStorage.removeItem("lumenUser"); } catch (e) { /* ignore */ }
+    // (قبل از باز شدن فرم، مقدارهای قبلی پاک میشوند.)
+    const nameInput0 = document.getElementById("authName");
+    const phoneInput0 = document.getElementById("authPhone");
+    if (nameInput0) nameInput0.value = "";
+    if (phoneInput0) phoneInput0.value = "";
+    const status0 = document.getElementById("authPhoneStatus");
+    if (status0) { status0.className = "auth-field-status"; status0.textContent = ""; }
 
     if (form) {
         form.addEventListener("submit", function (e) {
@@ -348,9 +341,17 @@ function initAuthGate() {
                 updatePhoneStatus(true);
             }
 
-            const user = { name: name, phone: normalizedPhone };
-            localStorage.setItem("lumenUser", JSON.stringify(user));
-            applyUserIdentity(user);
+            // فقط در حافظهٔ همین صفحه؛ نه localStorage، نه sessionStorage،
+            // نه هیچ جای دیگر — رفرش = اسمِ جدید.
+            currentUserIdentity = { name: name, phone: normalizedPhone };
+            applyUserIdentity(currentUserIdentity);
+
+            // فرم برای ورود بعدی کاملاً خالی میماند.
+            if (nameInput) nameInput.value = "";
+            if (phoneInput) phoneInput.value = "";
+            const status = document.getElementById("authPhoneStatus");
+            if (status) { status.className = "auth-field-status"; status.textContent = ""; }
+
             closeAuthOverlay();
 
             // Step 2 of onboarding: pick a seat before the menu.
@@ -358,37 +359,14 @@ function initAuthGate() {
         });
     }
 
-    // Cross-device / cache-cleared recognition: if they type a phone
-    // number that matches a previous order, prefill their name from
-    // the database so they don't have to type it again either.
-    // همین لیسنر وضعیت تیک سبز / خطای قالب را زیر فیلد به‌روز میکند.
+    // وضعیت تیک سبز / خطای قالب را زیر فیلد شماره به‌روز میکند.
+    // خبری از پیش‌پر شدن اسم از روی شماره نیست: هیچ اسمی از قبل نباید بیاید.
     const phoneField = document.getElementById("authPhone");
     if (phoneField) {
         phoneField.addEventListener("input", function () {
             updatePhoneStatus(false);
-            const phone = normalizePhone(phoneField.value);
-            clearTimeout(phoneCheckTimer);
-            if (!phone) return;
-            phoneCheckTimer = setTimeout(function () { checkKnownPhone(phone); }, 500);
         });
         phoneField.addEventListener("blur", function () { updatePhoneStatus(false); });
-    }
-}
-
-async function checkKnownPhone(phone) {
-    try {
-        const res = await fetch(CUSTOMER_CHECK_URL + "?phone=" + encodeURIComponent(phone));
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data.found && data.name) {
-            const nameInput = document.getElementById("authName");
-            if (nameInput && !nameInput.value.trim()) {
-                nameInput.value = data.name;
-                showToast("خوش برگشتی، " + data.name + "!", false);
-            }
-        }
-    } catch (e) {
-        // silent — this is just a convenience prefill, never blocking
     }
 }
 
@@ -415,11 +393,8 @@ function applyUserIdentity(user) {
 }
 
 function getCurrentUser() {
-    try {
-        return JSON.parse(localStorage.getItem("lumenUser") || "null");
-    } catch (e) {
-        return null;
-    }
+    // فقط برای همین بازدید؛ با رفرش صفحه پاک میشود و جایی ذخیره نمیشود.
+    return currentUserIdentity;
 }
 
 function getCurrentUserName() {
@@ -947,6 +922,14 @@ async function submitOrder() {
     }
     if (cart.length === 0) {
         showToast("سبد خرید خالی است.", true);
+        return;
+    }
+
+    // اسم تنها فیلد الزامی است و فقط برای همین بازدید گرفته میشود؛
+    // اگر ثبت نشده باشد صفحهٔ ورود دوباره باز میشود (بدون هیچ اسم ذخیره‌شده‌ای).
+    if (!currentUserIdentity || !currentUserIdentity.name) {
+        showToast("لطفاً اول اسمت رو وارد کن.", true);
+        openAuthOverlay();
         return;
     }
 

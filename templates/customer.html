@@ -563,19 +563,19 @@ button{font-family:inherit;cursor:pointer;}
     <form id="authForm">
       <div class="auth-field">
         <label for="authName">اسم</label>
-        <input type="text" id="authName" placeholder="مثلاً علی" required>
-        <p class="auth-field-hint">پر کردنِ اسم الزامیه؛ فقط برای ثبت داخل فاکتور سفارشته.</p>
+        <input type="text" id="authName" placeholder="مثلاً علی" required autocomplete="off">
+        <p class="auth-field-hint">پر کردنِ اسم الزامیه و هر بار که وارد میشی باید یه اسم تازه وارد کنی؛ فقط برای ثبت داخل فاکتور سفارشته.</p>
       </div>
       <div class="auth-field">
         <label for="authPhone">شماره تلفن (اختیاری)</label>
         <input type="tel" id="authPhone" inputmode="numeric" placeholder="مثلاً 09121234567" autocomplete="tel">
         <p class="auth-field-status" id="authPhoneStatus" aria-live="polite"></p>
-        <p class="auth-field-hint">کاملاً اختیاریه؛ اگه واردش کنی قالبش همین‌جا چک میشه و دفعه‌ی بعد که با همین شماره بیای لازم نیست دوباره اسمت رو بنویسی.</p>
+        <p class="auth-field-hint">کاملاً اختیاریه؛ اگه واردش کنی قالبش همین‌جا چک میشه.</p>
       </div>
       <button type="submit" class="auth-submit">ورود و انتخاب میز</button>
     </form>
 
-    <p class="auth-note">این اطلاعات فقط روی همین گوشی ذخیره می‌شه و برای شناسایی دفعات بعدی توئه؛ جایی برای تبلیغات یا کس دیگه‌ای استفاده نمی‌شه.</p>
+    <p class="auth-note">هیچ‌کدوم از این اطلاعات ذخیره نمی‌شه؛ هر بار که وارد سایت بشی دوباره همین صفحه رو میبینی و باید اسم جدید وارد کنی.</p>
   </div>
 </div>
 
