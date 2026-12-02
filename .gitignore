@@ -27,6 +27,8 @@ wheels/
 *.log
 db.sqlite3
 db.sqlite3-journal
+# Local persistent SECRET_KEY (never commit)
+.secret_key
 /media
 /staticfiles
 local_settings.py

@@ -54,7 +54,40 @@ if PRODUCTION and not _SECRET_KEY_FROM_ENV:
         '(DEBUG=0 was explicitly configured).'
     )
 
-SECRET_KEY = _SECRET_KEY_FROM_ENV or secrets.token_urlsafe(50)
+
+def _load_or_create_local_secret_key():
+    """
+    کلید SECRET_KEY پایدار برای اجرای محلی/تک‌فرایندی (غیر production).
+
+    چرا: اگر SECRET_KEY هر بار راه‌اندازی از نو تصادفی ساخته شود، همهٔ
+    کوکی‌های Session (و در نتیجه ورود کارکنان و اتصال WebSocket آشپزخانه)
+    بعد از هر Restart بی‌اعتبار می‌شوند — علامت «Session data corrupted» و
+    رد شدن کانال زندهٔ آشپزخانه. نتیجه: سفارش ثبت می‌شود ولی روی داشبورد
+    ظاهر نمی‌شود. این تابع کلید را در فایلی (gitignore شده) نگه می‌دارد تا
+    بین Restartها و چند فرآیند ثابت بماند.
+
+    اگر خواندن/نوشتن فایل ممکن نبود (مثلاً مسیر فقط‌خواندنی در CI)، به کلید
+    تصادفی در حافظهٔ همان فرآیند برمی‌گردد تا برنامه بالا بیاید.
+    """
+    key_path = BASE_DIR / '.secret_key'
+    try:
+        if key_path.exists():
+            existing = key_path.read_text(encoding='utf-8').strip()
+            if existing:
+                return existing
+        new_key = secrets.token_urlsafe(50)
+        key_path.write_text(new_key, encoding='utf-8')
+        return new_key
+    except Exception:
+        return secrets.token_urlsafe(50)
+
+
+if _SECRET_KEY_FROM_ENV:
+    SECRET_KEY = _SECRET_KEY_FROM_ENV
+else:
+    # PRODUCTION بدون کلید محیطی قبلاً fail-fast شد؛ اینجا فقط حالت
+    # محلی/تست است که کلید پایدار می‌خواهد.
+    SECRET_KEY = _load_or_create_local_secret_key()
 
 
 # کلید اختصاصی «اعتبارنامهٔ پیگیری سفارش» (Order Tracking Token).
