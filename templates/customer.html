@@ -130,6 +130,12 @@ button{font-family:inherit;cursor:pointer;}
 .auth-field input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:rgba(247,245,240,.04);color:var(--text);font-family:inherit;font-size:.92rem;outline:none;transition:.2s;}
 .auth-field input:focus{border-color:var(--gold);}
 .auth-field-hint{margin:6px 2px 0;font-size:.7rem;color:var(--text-faint);line-height:1.5;}
+.auth-field-status{display:none;margin:6px 2px 0;font-size:.72rem;line-height:1.5;}
+.auth-field-status.show{display:flex;align-items:center;gap:5px;}
+.auth-field-status.ok{color:#3ecf8e;}
+.auth-field-status.bad{color:var(--rose);}
+.auth-field-status.ok::before{content:"\2713";}
+.auth-field-status.bad::before{content:"\26A0";}
 .auth-submit{width:100%;padding:14px;border-radius:12px;border:none;background:linear-gradient(120deg,var(--gold-2),var(--gold));color:var(--ink);font-weight:800;font-size:.95rem;margin-top:6px;transition:.25s var(--ease);}
 .auth-submit:hover{box-shadow:0 12px 30px -12px rgba(201,162,39,.6);}
 .auth-note{font-size:.72rem;color:var(--text-faint);text-align:center;margin-top:14px;line-height:1.7;}
@@ -558,12 +564,13 @@ button{font-family:inherit;cursor:pointer;}
       <div class="auth-field">
         <label for="authName">اسم</label>
         <input type="text" id="authName" placeholder="مثلاً علی" required>
-        <p class="auth-field-hint">این اسم فقط برای ثبت داخل فاکتور سفارشته.</p>
+        <p class="auth-field-hint">پر کردنِ اسم الزامیه؛ فقط برای ثبت داخل فاکتور سفارشته.</p>
       </div>
       <div class="auth-field">
         <label for="authPhone">شماره تلفن (اختیاری)</label>
-        <input type="tel" id="authPhone" inputmode="numeric" placeholder="مثلاً 09121234567">
-        <p class="auth-field-hint">اگه واردش کنی، دفعه‌ی بعد که با همین شماره بیای لازم نیست دوباره اسمت رو بنویسی.</p>
+        <input type="tel" id="authPhone" inputmode="numeric" placeholder="مثلاً 09121234567" autocomplete="tel">
+        <p class="auth-field-status" id="authPhoneStatus" aria-live="polite"></p>
+        <p class="auth-field-hint">کاملاً اختیاریه؛ اگه واردش کنی قالبش همین‌جا چک میشه و دفعه‌ی بعد که با همین شماره بیای لازم نیست دوباره اسمت رو بنویسی.</p>
       </div>
       <button type="submit" class="auth-submit">ورود و انتخاب میز</button>
     </form>
@@ -726,6 +733,6 @@ button{font-family:inherit;cursor:pointer;}
 <div class="toast" id="toast"><i class="bi bi-check-circle-fill" id="toastIcon"></i><span id="toastMsg"></span></div>
 
 {{ table_numbers|json_script:"floor-table-numbers" }}
-<script src="../static/js/customer.js?v=20261201"></script>
+<script src="../static/js/customer.js?v=20261202"></script>
 </body>
 </html>

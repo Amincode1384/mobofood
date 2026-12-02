@@ -243,6 +243,66 @@ function stop3DLoaderShape() {
 const CUSTOMER_CHECK_URL = "/api/customer/check/";
 let phoneCheckTimer = null;
 
+// --- اعتبارسنجی زندهٔ شمارهٔ تلفن (همان قواعد سمت سرور) ---
+// هدف: خطای قالب شماره فقط هنگامِ تایپ گفته شود، هرگز در مرحلهٔ
+// تأیید سفارش. شماره کاملاً اختیاری است؛ خالی بودن هیچ خطایی ندارد.
+const IR_MOBILE_PREFIXES = [
+    "0910", "0911", "0912", "0913", "0914", "0915", "0916", "0917", "0918", "0919",
+    "0901", "0902", "0903", "0905", "0930", "0933", "0935", "0936", "0937", "0938", "0939",
+    "0920", "0921",
+    "0932", "0934",
+    "0990", "0991", "0992", "0993", "0994", "0998", "0999"
+];
+
+function normalizePhone(raw) {
+    let phone = (raw || "").trim().replace(/[\s\-()]/g, "");
+    if (!phone) return null;
+    if (!/^\+?[0-9]+$/.test(phone)) return null;
+    if (phone.indexOf("+98") === 0) phone = phone.slice(1);
+    else if (phone.indexOf("0098") === 0) phone = phone.slice(2);
+    if (phone.indexOf("98") === 0 && phone.length === 12) phone = "0" + phone.slice(2);
+    if (!/^09[0-9]{9}$/.test(phone)) return null;
+    if (IR_MOBILE_PREFIXES.indexOf(phone.slice(0, 4)) === -1) return null;
+    return phone;
+}
+
+function isValidPhone(raw) {
+    return normalizePhone(raw) !== null;
+}
+
+// تیک سبز برای قالب درست، پیام قرمز برای قالب غلط — زیر همان فیلد.
+// force=true فقط هنگام submit است؛ بدون آن، خطا وقتی نشان داده میشود
+// که شماره به اندازهٔ کامل رسیده باشد تا حین تایپ اذیت نکند.
+function updatePhoneStatus(force) {
+    const field = document.getElementById("authPhone");
+    const status = document.getElementById("authPhoneStatus");
+    if (!field || !status) return null;
+
+    const raw = field.value.trim();
+    if (!raw) {
+        status.className = "auth-field-status";
+        status.textContent = "";
+        return null;
+    }
+
+    const normalized = normalizePhone(raw);
+    if (normalized) {
+        status.className = "auth-field-status show ok";
+        status.textContent = "قالب شماره درسته.";
+        return normalized;
+    }
+
+    const digits = raw.replace(/[^0-9]/g, "");
+    if (force || digits.length >= 11) {
+        status.className = "auth-field-status show bad";
+        status.textContent = "قالب شماره درست نیست — مثال: 09123456789 (یا خالی بذارش.)";
+    } else {
+        status.className = "auth-field-status";
+        status.textContent = "";
+    }
+    return null;
+}
+
 function initAuthGate() {
     const overlay = document.getElementById("authOverlay");
     const form = document.getElementById("authForm");
@@ -267,12 +327,28 @@ function initAuthGate() {
             const name = nameInput ? nameInput.value.trim() : "";
             const phone = phoneInput ? phoneInput.value.trim() : "";
 
+            // تنها فیلد الزامی: اسم.
             if (!name) {
                 showToast("لطفاً اسمت رو وارد کن.", true);
+                if (nameInput) nameInput.focus();
                 return;
             }
 
-            const user = { name: name, phone: phone || null };
+            // شماره کاملاً اختیاری است؛ فقط اگر چیزی نوشته شده باید
+            // قالبش درست باشد — خطا همین‌جا (موقع ورود) نشان داده میشود،
+            // نه در مرحلهٔ تأیید سفارش. خالی بودن بدون خطا پذیرفته میشود.
+            let normalizedPhone = null;
+            if (phone) {
+                normalizedPhone = normalizePhone(phone);
+                if (!normalizedPhone) {
+                    updatePhoneStatus(true);
+                    if (phoneInput) phoneInput.focus();
+                    return;
+                }
+                updatePhoneStatus(true);
+            }
+
+            const user = { name: name, phone: normalizedPhone };
             localStorage.setItem("lumenUser", JSON.stringify(user));
             applyUserIdentity(user);
             closeAuthOverlay();
@@ -285,14 +361,17 @@ function initAuthGate() {
     // Cross-device / cache-cleared recognition: if they type a phone
     // number that matches a previous order, prefill their name from
     // the database so they don't have to type it again either.
+    // همین لیسنر وضعیت تیک سبز / خطای قالب را زیر فیلد به‌روز میکند.
     const phoneField = document.getElementById("authPhone");
     if (phoneField) {
         phoneField.addEventListener("input", function () {
-            const phone = phoneField.value.trim();
+            updatePhoneStatus(false);
+            const phone = normalizePhone(phoneField.value);
             clearTimeout(phoneCheckTimer);
-            if (phone.length < 10) return;
+            if (!phone) return;
             phoneCheckTimer = setTimeout(function () { checkKnownPhone(phone); }, 500);
         });
+        phoneField.addEventListener("blur", function () { updatePhoneStatus(false); });
     }
 }
 
@@ -872,11 +951,16 @@ async function submitOrder() {
     }
 
     const currentUser = getCurrentUser();
+    // شبکهٔ ایمن: هرگز شمارهٔ نامعتبر به سرور نمیرود تا ثبت سفارش در
+    // مرحلهٔ آخر به‌خاطر قالب شماره شکست نخورد (شماره اختیاری است).
+    const safePhone = (currentUser && currentUser.phone && isValidPhone(currentUser.phone))
+        ? normalizePhone(currentUser.phone)
+        : null;
     const order = {
         table: selectedSeat.tableIndex,
         seats: selectedSeat.chairIds,
         name: currentUser ? currentUser.name : undefined,
-        phone: currentUser ? currentUser.phone : undefined,
+        phone: safePhone || undefined,
         foods: cart
     };
 
