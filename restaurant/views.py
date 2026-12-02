@@ -65,7 +65,13 @@ def serialize_order(order):
     which channel the data arrived through.
     """
     items = [
-        {"name": i.name, "quantity": i.quantity, "price": i.price}
+        {
+            "id": i.id,
+            "name": i.name,
+            "quantity": i.quantity,
+            "price": i.price,
+            "cooking_minutes": int(i.cooking_minutes),
+        }
         for i in order.items.all()
     ]
 
@@ -82,10 +88,11 @@ def serialize_order(order):
         "status": order.status,
         "total": order.total,
         "items": items,
-        # ISO timestamp — the client computes its own local countdown from
+        # ISO timestamp - the client computes its own local countdown from
         # this instead of trusting a server-pushed "remaining_seconds" that
         # would go stale between events.
         "eta_at": order.eta_at.isoformat() if order.eta_at else None,
+        "cooking_started_at": order.cooking_started_at.isoformat() if order.cooking_started_at else None,
         "remaining_seconds": remaining_seconds,
         "customer_confirmed": order.customer_confirmed,
         "created_at": order.created_at.isoformat(),
@@ -2419,6 +2426,64 @@ def adjust_order_timer(request, id):
     broadcast_order_event("order_updated", serialize_order(order))
 
     return JsonResponse({"success": True, "eta_at": order.eta_at.isoformat()})
+
+
+# =========================================================
+# تنظیم زمان پخت هر غذا (+۵ / -۵ دقیقه) — تایمر ویژهٔ آماده‌سازی
+# =========================================================
+
+@_kitchen_api_required
+@_serialize_sqlite_writes
+@transaction.atomic
+def set_item_cooking_minutes(request, id, item_id):
+
+    blocked = _customer_token_blocked(request)
+    if blocked is not None:
+        return blocked
+
+    if request.method != "POST":
+        return JsonResponse({"success": False, "error": "POST only"}, status=405)
+
+    try:
+        order = Order.objects.get(id=id)
+    except Order.DoesNotExist:
+        return JsonResponse({"success": False, "error": "سفارش پیدا نشد."}, status=404)
+
+    try:
+        item = order.items.get(id=item_id)
+    except OrderItem.DoesNotExist:
+        return JsonResponse({"success": False, "error": "غذا پیدا نشد."}, status=404)
+
+    if order.status != order_status.STATUS_COOKING or not order.cooking_started_at:
+        return JsonResponse(
+            {"success": False, "error": "این سفارش الان قابل تنظیم تایمر نیست."},
+            status=400
+        )
+
+    try:
+        data = json.loads(request.body)
+        delta_minutes = int(data.get("delta_minutes", 0))
+    except (json.JSONDecodeError, ValueError, TypeError):
+        return JsonResponse({"success": False, "error": "مقدار نامعتبر است."}, status=400)
+
+    item.cooking_minutes = max(int(item.cooking_minutes) + delta_minutes, 0)
+    item.save(update_fields=["cooking_minutes"])
+
+    total_minutes = sum(int(i.cooking_minutes) for i in order.items.all())
+    if total_minutes > 0 and order.cooking_started_at:
+        order.eta_at = order.cooking_started_at + timedelta(minutes=total_minutes)
+        order.save(update_fields=["eta_at"])
+
+    broadcast_order_event("order_updated", serialize_order(order))
+
+    return JsonResponse(
+        {
+            "success": True,
+            "cooking_minutes": int(item.cooking_minutes),
+            "eta_at": order.eta_at.isoformat() if order.eta_at else None,
+            "total_cooking_minutes": total_minutes,
+        }
+    )
 
 
 # =========================================================

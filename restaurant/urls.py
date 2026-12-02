@@ -44,6 +44,7 @@ urlpatterns = [
 
     # Kitchen timer + customer feedback API (NEW)
     path("api/orders/<int:id>/timer/", views.adjust_order_timer, name="adjust_order_timer"),
+    path("api/orders/<int:id>/items/<int:item_id>/cooking_minutes/", views.set_item_cooking_minutes, name="set_item_cooking_minutes"),
     path("api/orders/<int:id>/confirm/", views.customer_confirm_order, name="customer_confirm_order"),
     path("api/orders/<int:id>/resolve/", views.resolve_order_issue, name="resolve_order_issue"),
 

@@ -194,6 +194,8 @@ class OrderItem(models.Model):
     name = models.CharField(max_length=100)
     quantity = models.IntegerField()
     price = models.IntegerField()
+    # زمان پخت (دقیقه) برای هر غذا/آیتم — مبنای تایمر «زمان‌سنج» در داشبورد
+    cooking_minutes = models.PositiveSmallIntegerField(default=0)
 
     def __str__(self):
         return self.name

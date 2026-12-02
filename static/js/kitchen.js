@@ -324,6 +324,28 @@ function itemsHtml(order) {
     return (order.items || []).map(i => `🍽 ${i.name} <span>× ${i.quantity}</span>`).join("<br>");
 }
 
+// Per-food cooking timer rows for the "cooking" column: each ordered food
+// gets its own countdown (cooking_started_at + cooking_minutes) and ±5 adjust.
+function cookingItemsHtml(order) {
+    const items = order.items || [];
+    if (!items.length) return itemsHtml(order);
+    const startedMs = order.cooking_started_at ? new Date(order.cooking_started_at).getTime() : Date.now();
+    const rows = items.map(i => {
+        const minutes = Number(i.cooking_minutes) || 0;
+        const etaMs = startedMs + minutes * 60000;
+        const remaining = Math.max(0, Math.floor((etaMs - Date.now()) / 1000));
+        return `
+            <div class="oc-item-timer">
+                <span class="oc-item-name">${i.name} <span>× ${i.quantity}</span></span>
+                <span class="timer-digits mono" data-item-eta="${etaMs}">${formatMMSS(remaining)}</span>
+                <button class="timer-btn" onclick="adjustItemCookingMinutes(${order.id}, ${i.id}, -5)">−5</button>
+                <button class="timer-btn" onclick="adjustItemCookingMinutes(${order.id}, ${i.id}, 5)">+5</button>
+            </div>
+        `;
+    }).join("<br>");
+    return rows;
+}
+
 function formatMMSS(seconds) {
     seconds = Math.max(0, Math.floor(seconds));
     const m = Math.floor(seconds / 60);
@@ -370,7 +392,7 @@ function fillCardContent(card, order) {
             <div class="oc-head"><span class="oc-id">سفارش #${order.id}</span><span class="oc-badge cooking">در حال آماده‌سازی</span></div>
             <div class="oc-table"><i class="bi bi-grid-3x3-gap-fill"></i>میز ${order.table}</div>
             ${nameLine}
-            <div class="oc-items">${itemsHtml(order)}</div>
+            <div class="oc-items">${cookingItemsHtml(order)}</div>
             <div class="timer-wrap">
                 <button class="timer-btn" onclick="adjustTimer(${order.id}, -5)">−5</button>
                 <span class="timer-digits mono" id="timer-${order.id}" data-eta="${order.eta_at || ""}">${formatMMSS(remaining)}</span>
@@ -528,8 +550,8 @@ function refreshMissionCount() {
 // and will broadcast order_updated the moment a timer actually expires)
 // ===============================
 function tickTimers() {
-    document.querySelectorAll(".timer-digits[data-eta]").forEach(el => {
-        const eta = el.dataset.eta;
+    document.querySelectorAll('.timer-digits[data-eta], .timer-digits[data-item-eta]').forEach(el => {
+        const eta = el.dataset.eta || el.dataset.itemEta;
         if (!eta) return;
         const remaining = Math.max(0, Math.floor((new Date(eta).getTime() - Date.now()) / 1000));
         el.textContent = formatMMSS(remaining);
@@ -569,6 +591,7 @@ function rejectOrder(id) {
     postAction(`/api/orders/${id}/reject/`);
 }
 function adjustTimer(id, deltaMinutes) { postAction(`/api/orders/${id}/timer/`, { delta_minutes: deltaMinutes }); }
+function adjustItemCookingMinutes(orderId, itemId, deltaMinutes) { postAction(`/api/orders/${orderId}/items/${itemId}/cooking_minutes/`, { delta_minutes: deltaMinutes }); }
 
 // غذا آماده شد (تحویل نشده) → ستون «آماده / در حال ارسال»
 function markOrderReady(id) { postAction(`/api/orders/${id}/ready/`); }

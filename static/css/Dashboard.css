@@ -140,6 +140,12 @@ body{
 }
 .timer-digits.urgent{color:var(--red);animation:pulseDot .8s infinite;}
 .oc-ready-btn{width:100%;margin-top:10px;}
+.oc-item-timer{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:12px;margin-bottom:6px;
+}
+.oc-item-name{font-weight:700;color:var(--ink);font-size:1rem;}
+.oc-item-timer .timer-digits{font-size:1.2rem;min-width:90px;}
 
 /* ===== آماده / ارسال با ربات ===== */
 .dispatch-msg{
