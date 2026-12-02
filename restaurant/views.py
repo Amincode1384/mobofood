@@ -2429,7 +2429,7 @@ def adjust_order_timer(request, id):
 
 
 # =========================================================
-# تنظیم زمان پخت هر غذا (+۵ / -۵ دقیقه) — تایمر ویژهٔ آماده‌سازی
+# تنظیم زمان پخت هر غذا (minutes) — تایمر ویژهٔ آماده‌سازی
 # =========================================================
 
 @_kitchen_api_required
@@ -2462,11 +2462,11 @@ def set_item_cooking_minutes(request, id, item_id):
 
     try:
         data = json.loads(request.body)
-        delta_minutes = int(data.get("delta_minutes", 0))
+        minutes = int(data.get("minutes", 0))
     except (json.JSONDecodeError, ValueError, TypeError):
         return JsonResponse({"success": False, "error": "مقدار نامعتبر است."}, status=400)
 
-    item.cooking_minutes = max(int(item.cooking_minutes) + delta_minutes, 0)
+    item.cooking_minutes = max(minutes, 0)
     item.save(update_fields=["cooking_minutes"])
 
     total_minutes = sum(int(i.cooking_minutes) for i in order.items.all())

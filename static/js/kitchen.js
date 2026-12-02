@@ -338,8 +338,7 @@ function cookingItemsHtml(order) {
             <div class="oc-item-timer">
                 <span class="oc-item-name">${i.name} <span>× ${i.quantity}</span></span>
                 <span class="timer-digits mono" data-item-eta="${etaMs}">${formatMMSS(remaining)}</span>
-                <button class="timer-btn" onclick="adjustItemCookingMinutes(${order.id}, ${i.id}, -5)">−5</button>
-                <button class="timer-btn" onclick="adjustItemCookingMinutes(${order.id}, ${i.id}, 5)">+5</button>
+                <input class="timer-min-input" type="number" min="0" step="1" value="${minutes}" onchange="setItemCookingMinutes(${order.id}, ${i.id}, this.value)" />
             </div>
         `;
     }).join("<br>");
@@ -591,7 +590,7 @@ function rejectOrder(id) {
     postAction(`/api/orders/${id}/reject/`);
 }
 function adjustTimer(id, deltaMinutes) { postAction(`/api/orders/${id}/timer/`, { delta_minutes: deltaMinutes }); }
-function adjustItemCookingMinutes(orderId, itemId, deltaMinutes) { postAction(`/api/orders/${orderId}/items/${itemId}/cooking_minutes/`, { delta_minutes: deltaMinutes }); }
+function setItemCookingMinutes(orderId, itemId, minutes) { postAction(`/api/orders/${orderId}/items/${itemId}/cooking_minutes/`, { minutes: Number(minutes) }); }
 
 // غذا آماده شد (تحویل نشده) → ستون «آماده / در حال ارسال»
 function markOrderReady(id) { postAction(`/api/orders/${id}/ready/`); }

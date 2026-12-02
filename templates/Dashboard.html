@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@500;600;700;800;900&family=JetBrains+Mono:wght@600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
-    <link rel="stylesheet" href="{% static 'css/Dashboard.css' %}?v=4">
+    <link rel="stylesheet" href="{% static 'css/Dashboard.css' %}?v=5">
     {% if request.user.is_staff %}
     <link rel="stylesheet" href="{% static 'css/menu_admin.css' %}?v=11">
     {% endif %}
@@ -121,7 +121,7 @@
 
 <div class="kh-toast-stack" id="toastStack"></div>
 
-<script src="{% static 'js/kitchen.js' %}?v=4"></script>
+<script src="{% static 'js/kitchen.js' %}?v=5"></script>
 {% if request.user.is_staff %}
 <script src="{% static 'js/menu_admin.js' %}?v=11"></script>
 <script src="{% static 'js/menu_overlay.js' %}?v=1"></script>

@@ -146,6 +146,10 @@ body{
 }
 .oc-item-name{font-weight:700;color:var(--ink);font-size:1rem;}
 .oc-item-timer .timer-digits{font-size:1.2rem;min-width:90px;}
+.timer-min-input{
+  width:74px;padding:6px;border:1px solid var(--border);border-radius:10px;
+  background:var(--card);color:var(--ink);font-family:'JetBrains Mono',monospace;font-weight:700;font-size:1rem;
+}
 
 /* ===== آماده / ارسال با ربات ===== */
 .dispatch-msg{

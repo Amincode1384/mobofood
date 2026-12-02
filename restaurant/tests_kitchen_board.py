@@ -8,6 +8,7 @@ API آشپزخانه هر دو را برمی‌گرداند، انتقال غی�
 """
 
 import json
+from datetime import timedelta
 
 from django.contrib.auth.models import User
 from django.test import TestCase
@@ -141,6 +142,70 @@ class BoardFlowTests(BoardBase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.status(), "sent")
+
+
+class BoardCookingTimerTests(BoardBase):
+    """تایمر زمان پخت هر غذای سفارش + جمع زمان‌های پخت برای «در حال اِماده‌سازی»."""
+
+    def _post_item_timer(self, item_id, payload):
+        return self.client.post(
+            f"/api/orders/{self.order.id}/items/{item_id}/cooking_minutes/",
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+    def test_cooking_timer_defaults_to_five_minutes_on_accept(self):
+        response = self.post("accept")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.status(), "cooking")
+
+        self.order.refresh_from_db()
+        self.assertIsNotNone(self.order.eta_at)
+        self.assertAlmostEqual(
+            (self.order.eta_at - self.order.cooking_started_at).total_seconds(),
+            300,
+            delta=5,
+        )
+
+    def test_each_food_cooking_minutes_are_set_independently(self):
+        self.post("accept")
+
+        item = self.order.items.get()
+        response = self._post_item_timer(item.id, {"minutes": 12})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["success"])
+
+        item.refresh_from_db()
+        self.assertEqual(int(item.cooking_minutes), 12)
+        self.order.refresh_from_db()
+        self.assertEqual(
+            self.order.eta_at,
+            self.order.cooking_started_at + timedelta(minutes=12),
+        )
+
+    def test_multiple_foods_cooking_times_are_summed(self):
+        self.post("accept")
+
+        item_a = self.order.items.get()
+        OrderItem.objects.create(order=self.order, name="اسپاگتی", quantity=1, price=120000)
+        item_b = self.order.items.filter(name="اسپاگتی").get()
+
+        self.assertEqual(
+            self._post_item_timer(item_a.id, {"minutes": 12}).status_code, 200
+        )
+        self.assertEqual(
+            self._post_item_timer(item_b.id, {"minutes": 5}).status_code, 200
+        )
+
+        self.order.refresh_from_db()
+        total_minutes = sum(
+            int(i.cooking_minutes) for i in self.order.items.all()
+        )
+        self.assertEqual(total_minutes, 17)
+        self.assertEqual(
+            self.order.eta_at,
+            self.order.cooking_started_at + timedelta(minutes=17),
+        )
 
 
 class BoardApiTests(BoardBase):
