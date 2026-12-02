@@ -176,9 +176,27 @@ function spawnLoaderParticles() {
 let _loaderRenderer = null;
 let _loaderAnimId = null;
 
+// three.js فقط برای افکت تزئینی لودر است؛ بارگذاری تنبل و غیرمسدودکننده.
+let _threeRequested = false;
+function loadThreeJsLazy() {
+    if (_threeRequested) return;
+    _threeRequested = true;
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js";
+    script.async = true;
+    script.onload = function () {
+        const loader = document.getElementById("pageLoader");
+        if (!loader || loader.classList.contains("hidden") || loaderDone) return;
+        start3DLoaderShape();
+    };
+    document.head.appendChild(script);
+}
+
 function start3DLoaderShape() {
     const canvas = document.getElementById("loader3d");
-    if (!canvas || typeof THREE === "undefined") return;
+    if (!canvas) return;
+    // three.js از CDN می‌آید؛ نباید اجرای صفحه را بلاک کند.
+    if (typeof THREE === "undefined") { loadThreeJsLazy(); return; }
 
     try {
         const size = canvas.clientWidth || 150;
@@ -1261,6 +1279,8 @@ async function openSeatModal() {
 
     resetSeatSummary();
     updateTableCardStates();
+
+}
 
 function closeSeatModal() {
     const overlay = document.getElementById("seatOverlay");
