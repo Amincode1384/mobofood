@@ -386,7 +386,8 @@ class CustomerFlowsStillWorkTests(KitchenSecurityBase):
             headers={TOKEN_HEADER: created["tracking_token"]},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["status"], "new")
+        # سفارش تازه بدون تأیید آشپزخانه در حال آماده‌سازی است.
+        self.assertEqual(response.json()["status"], "cooking")
 
     def test_tracking_page_renders_for_owner(self):
         created = self._create_order().json()

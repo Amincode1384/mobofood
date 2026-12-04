@@ -226,13 +226,14 @@ class OrderPrepTimeTests(CookingTestBase):
         omelet = self.make_food("املت", 5)
         kabab = self.make_food("کباب", 12)
 
-        order_id = self.place_order([(omelet, 2), (kabab, 1)]).json()["order_id"]
-        response = self.accept(order_id)
-
+        response = self.place_order([(omelet, 2), (kabab, 1)])
         self.assertEqual(response.status_code, 200, response.content)
+
+        # سفارش تازه بدون تأیید آشپزخانه وارد آماده‌سازی می‌شود.
+        self.assertEqual(response.json()["status"], "cooking")
         self.assertEqual(response.json()["total_cooking_minutes"], 22)
 
-        order = Order.objects.get(id=order_id)
+        order = Order.objects.get(id=response.json()["order_id"])
         self.assertEqual(order.status, "cooking")
         self.assertAlmostEqual(
             (order.eta_at - order.cooking_started_at).total_seconds(), 22 * 60, delta=2
@@ -241,23 +242,27 @@ class OrderPrepTimeTests(CookingTestBase):
     def test_single_food_order_uses_its_own_time(self):
         steak = self.make_food("استیک", 20)
 
-        order_id = self.place_order([(steak, 1)]).json()["order_id"]
-        response = self.accept(order_id)
+        response = self.place_order([(steak, 1)])
 
+        self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()["total_cooking_minutes"], 20)
 
     def test_food_without_prep_time_blocks_accept_with_clear_error(self):
-        pasta = self.make_food("پاستا", 0)
+        # سفارش تازه خودکار وارد آماده‌سازی می‌شود؛ برای تست اعتبارسنجی
+        # accept یک سفارش در وضعیت «جدید» (مثل دادهٔ قدیمی) می‌سازیم.
+        order = Order.objects.create(table="8", total=1000, status="new")
+        OrderItem.objects.create(
+            order=order, name="پاستا", quantity=1, price=1000, cooking_minutes=0
+        )
 
-        order_id = self.place_order([(pasta, 1)]).json()["order_id"]
-        response = self.accept(order_id)
+        response = self.accept(order.id)
 
         self.assertEqual(response.status_code, 400)
         body = response.json()
         self.assertFalse(body["success"])
         self.assertIn("زمان آماده‌سازی", body["error"])
 
-        order = Order.objects.get(id=order_id)
+        order.refresh_from_db()
         self.assertEqual(order.status, "new")
         self.assertIsNone(order.eta_at)
         self.assertIsNone(order.cooking_started_at)
@@ -265,8 +270,8 @@ class OrderPrepTimeTests(CookingTestBase):
     def test_board_payload_carries_server_clock_and_prep_time(self):
         food = self.make_food("جوجه", 15)
 
+        # سفارش خودکار در حال آماده‌سازی است؛ نیازی به accept نیست.
         order_id = self.place_order([(food, 1)]).json()["order_id"]
-        self.accept(order_id)
 
         orders = self.client.get("/api/orders/").json()
         card = next(order for order in orders if order["id"] == order_id)
@@ -279,7 +284,6 @@ class OrderPrepTimeTests(CookingTestBase):
     def test_operator_override_recomputes_total_and_rejects_zero(self):
         omelet = self.make_food("املت", 5)
         order_id = self.place_order([(omelet, 2)]).json()["order_id"]
-        self.accept(order_id)
 
         item = OrderItem.objects.get(order_id=order_id)
         url = f"/api/orders/{order_id}/items/{item.id}/cooking_minutes/"

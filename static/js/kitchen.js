@@ -234,16 +234,16 @@ function beep() {
 // Rendering — only the affected card is touched, never a full re-render
 // ===============================
 // وضعیت‌هایی که روی برد آشپزخانه دیده می‌شوند.
-// new → cooking → ready → sent → awaiting_confirmation
-// هر وضعیت ستون خودش را دارد: «آمادهٔ ارسال» و «ارسال‌شده» جدا هستند.
-const BOARD_STATUSES = ["new", "cooking", "ready", "sent", "awaiting_confirmation"];
+// cooking → ready → sent → awaiting_confirmation
+// ستون «سفارش‌های جدید» حذف شده است؛ سفارش تازه سرور مستقیم وارد
+// «در حال آماده‌سازی» می‌شود، پس سفارشِ new فقط در دادهٔ قدیمی می‌تواند باشد.
+const BOARD_STATUSES = ["cooking", "ready", "sent", "awaiting_confirmation"];
 
 function isBoardStatus(status) {
     return BOARD_STATUSES.includes(status);
 }
 
 function cardSkin(status) {
-    if (status === "new") return "new";
     if (status === "cooking") return "cooking";
     if (status === "ready") return "ready";
     if (status === "sent") return "sent";
@@ -251,7 +251,6 @@ function cardSkin(status) {
 }
 
 function columnForStatus(status) {
-    if (status === "new") return document.getElementById("colNew");
     if (status === "cooking") return document.getElementById("colCooking");
     if (status === "ready") return document.getElementById("colReady");
     if (status === "sent") return document.getElementById("colSent");
@@ -315,7 +314,7 @@ function removeOrder(id) {
 }
 
 function refreshCounts() {
-    ["new", "cooking", "ready", "sent", "waiting"].forEach(key => {
+    ["cooking", "ready", "sent", "waiting"].forEach(key => {
         const col = document.getElementById("col" + key.charAt(0).toUpperCase() + key.slice(1));
         const countEl = document.getElementById("count" + key.charAt(0).toUpperCase() + key.slice(1));
         if (!col || !countEl) return;
@@ -323,7 +322,6 @@ function refreshCounts() {
         countEl.textContent = count;
         if (count === 0 && !col.querySelector(".kh-empty")) {
             const emptyText = {
-                new: "سفارش جدیدی نیست",
                 cooking: "چیزی در حال پخت نیست",
                 ready: "سفارشی آمادهٔ ارسال نیست",
                 sent: "سفارشی در مسیر ارسال نیست",
@@ -379,21 +377,6 @@ function updateOrderCard(card, order) {
 
 function fillCardContent(card, order) {
     const nameLine = order.customer_name ? `<div class="oc-name"><i class="bi bi-person"></i> ${order.customer_name}</div>` : "";
-
-    if (order.status === "new") {
-        card.innerHTML = `
-            <div class="oc-head"><span class="oc-id">سفارش #${order.id}</span><span class="oc-badge new">جدید</span></div>
-            <div class="oc-table"><i class="bi bi-grid-3x3-gap-fill"></i>میز ${order.table}</div>
-            ${nameLine}
-            <div class="oc-items">${itemsHtml(order)}</div>
-            <div class="oc-total">${Number(order.total).toLocaleString()} تومان</div>
-            <div class="oc-actions">
-                <button class="btn-huge btn-accept" onclick="acceptOrder(${order.id})"><i class="bi bi-check-lg"></i> تأیید</button>
-                <button class="btn-huge btn-reject" onclick="rejectOrder(${order.id})"><i class="bi bi-x-lg"></i> رد</button>
-            </div>
-        `;
-        return;
-    }
 
     if (order.status === "cooking") {
         // جای دکمهٔ «آماده شد»: جمع زمان آماده‌سازی غذاها به شکل شمارش معکوس.
@@ -617,11 +600,6 @@ async function postAction(url, body) {
     }
 }
 
-function acceptOrder(id) { postAction(`/api/orders/${id}/accept/`); }
-function rejectOrder(id) {
-    if (!confirm("رد کردن این سفارش قطعیه؟")) return;
-    postAction(`/api/orders/${id}/reject/`);
-}
 // پایان تایمر آماده‌سازی (خودکار یا دستی) → ستون «آماده / در حال ارسال»
 function markOrderReady(id) { postAction(`/api/orders/${id}/ready/`); }
 

@@ -50,12 +50,15 @@ class BoardBase(TestCase):
 
 
 class BoardLayoutTests(BoardBase):
-    def test_dashboard_has_five_separate_columns(self):
+    def test_dashboard_has_four_separate_columns(self):
         page = self.client.get("/dashboard/").content.decode()
 
-        for column in ["new", "cooking", "ready", "sent", "waiting"]:
+        # ستون «سفارش‌های جدید» حذف شده است.
+        for column in ["cooking", "ready", "sent", "waiting"]:
             self.assertIn(f'data-column="{column}"', page)
 
+        self.assertNotIn('data-column="new"', page)
+        self.assertNotIn('id="colNew"', page)
         self.assertIn('id="colReady"', page)
         self.assertIn('id="colSent"', page)
         self.assertIn('id="countReady"', page)

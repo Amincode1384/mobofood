@@ -1094,6 +1094,53 @@ def _serialize_sqlite_writes(view_func):
     return wrapper
 
 
+# اگر برای هیچ غذایی زمان آماده‌سازی ثبت نشده باشد، سفارش تازه نباید
+# بی‌صدا از برد آشپزخانه غیب شود؛ با این پیش‌فرض وارد آماده‌سازی می‌شود.
+DEFAULT_COOKING_MINUTES = 5
+
+
+def _cooking_queue_minutes():
+    """جمع زمان آماده‌سازی سفارش‌هایی که همین حالا در حال پخت‌اند."""
+    total = 0
+    for other in Order.objects.filter(status=order_status.STATUS_COOKING):
+        duration = sum(
+            int(i.cooking_minutes) * int(i.quantity)
+            for i in other.items.all()
+        )
+        if duration > 0:
+            total += duration
+    return total
+
+
+def _start_cooking(order, fallback_minutes=None):
+    """
+    سفارش را وارد مرحلهٔ «در حال آماده‌سازی» می‌کند و مهلت پایان پخت را
+    تنظیم می‌کند (زمان سفارش + صف سفارش‌های در حال پخت).
+
+    مجموع دقیقه‌های آماده‌سازی را برمی‌گرداند، یا اگر زمان آماده‌سازی
+    نامعلوم باشد و `fallback_minutes` هم داده نشده باشد None.
+    """
+    own_minutes = sum(
+        int(i.cooking_minutes) * int(i.quantity) for i in order.items.all()
+    )
+    if own_minutes <= 0:
+        if fallback_minutes is None:
+            return None
+        own_minutes = fallback_minutes
+
+    total_minutes = own_minutes + _cooking_queue_minutes()
+
+    order.status = order_status.STATUS_COOKING
+    order.cooking_started_at = timezone.now()
+    order.eta_at = order.cooking_started_at + timedelta(minutes=total_minutes)
+
+    order.save(
+        update_fields=["status", "cooking_started_at", "eta_at"]
+    )
+
+    return total_minutes
+
+
 @csrf_exempt
 @_serialize_sqlite_writes
 @transaction.atomic
@@ -1391,6 +1438,15 @@ def create_order(request):
         idempotency_record.save(update_fields=["order"])
 
         # -------------------------
+        # شروع خودکار آماده‌سازی
+        # -------------------------
+        # ستون «سفارش‌های جدید» حذف شده است: سفارش تازه بدون تأیید
+        # آشپزخانه مستقیم وارد ستون «در حال آماده‌سازی» می‌شود.
+        cooking_minutes = _start_cooking(
+            order, fallback_minutes=DEFAULT_COOKING_MINUTES
+        )
+
+        # -------------------------
         # 🔐 اعتبارنامهٔ پیگیری اختصاصی سفارش
         # -------------------------
         # توکن خام ذخیره نمی‌شود (فقط nonce و hash). همین توکن در Retry
@@ -1409,10 +1465,12 @@ def create_order(request):
                 "success": True,
                 "order_id": order.id,
                 "total": total,
-                "status": "new",
+                "status": order.status,
+                "total_cooking_minutes": cooking_minutes,
                 "tracking_token": tracking_token,
                 "tracking_header": TOKEN_HEADER,
-                "message": "سفارش با موفقیت ثبت شد."
+                "message":
+                    "سفارش ثبت شد و مستقیم وارد آماده‌سازی شد."
             }
         )
 
@@ -1622,14 +1680,12 @@ def accept_order(request, id):
     # شروع آماده‌سازی
     # -------------------------
 
-    # زمان کل آماده‌سازی = جمع (زمان پخت هر غذا × تعداد آن غذا)
-    own_cooking_minutes = sum(
-        int(i.cooking_minutes) * int(i.quantity) for i in order.items.all()
-    )
+    # زمان کل = جمع (زمان پخت هر غذا × تعداد) + صف سفارش‌های در حال پخت.
+    # اگر هیچ زمان پخت مشخصی روی اقلام ثبت نشده باشد، از پیش‌فرض استفاده
+    # نمی‌کنیم؛ تأیید نهایی با خطای قابل فهم رد می‌شود.
+    total_cooking_minutes = _start_cooking(order)
 
-    # اگر هیچ زمان پخت مشخصی روی اقلام سفارش ثبت نشده باشد،
-    # از پیش‌فرض (۵ دقیقه) استفاده نمی‌کنیم؛ تأیید نهایی با خطای قابل فهم رد می‌شود.
-    if own_cooking_minutes <= 0:
+    if total_cooking_minutes is None:
         return JsonResponse(
             {
                 "success": False,
@@ -1637,29 +1693,6 @@ def accept_order(request, id):
             },
             status=400
         )
-
-    # صف آماده‌سازی: اگر سفارش‌هایی هم‌اکنون در حال آماده‌سازی‌اند،
-    # زمان آماده‌سازی آن‌ها به زمان این سفارش اضافه می‌شود تا سفارش‌ها
-    # پشت سر هم (نه هم‌زمان) آماده شوند. مثلاً اگر میز ۱ ده دقیقه و
-    # میز ۸ پنج دقیقه زمان داشته باشد، میز ۸ پانزده دقیقه نمایش داده می‌شود.
-    queue_minutes = 0
-    for other in Order.objects.filter(status="cooking"):
-        other_duration = sum(
-            int(i.cooking_minutes) * int(i.quantity)
-            for i in other.items.all()
-        )
-        if other_duration > 0:
-            queue_minutes += other_duration
-
-    total_cooking_minutes = own_cooking_minutes + queue_minutes
-
-    order.status = "cooking"
-    order.cooking_started_at = timezone.now()
-    order.eta_at = order.cooking_started_at + timedelta(minutes=total_cooking_minutes)
-
-    order.save(
-        update_fields=["status", "cooking_started_at", "eta_at"]
-    )
 
     broadcast_order_event("order_updated", serialize_order(order))
 

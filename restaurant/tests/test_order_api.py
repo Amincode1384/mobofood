@@ -96,7 +96,10 @@ class OrderResponseContractTests(TestCase):
         # شناسه باید به همان سفارش واقعی در دیتابیس اشاره کند
         order = Order.objects.get(id=body["order_id"])
         self.assertEqual(order.table, "6")
-        self.assertEqual(order.status, "new")
+        # سفارش تازه بدون تأیید آشپزخانه وارد آماده‌سازی می‌شود.
+        self.assertEqual(order.status, "cooking")
+        self.assertIsNotNone(order.cooking_started_at)
+        self.assertIsNotNone(order.eta_at)
         self.assertEqual(order.items.count(), 1)
         self.assertEqual(order.seats, "T06-top")
 

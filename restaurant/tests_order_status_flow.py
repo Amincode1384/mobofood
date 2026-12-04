@@ -123,6 +123,9 @@ class TrackingStatusDisplayTests(TestCase):
     # ---------------------------------------------------------------
 
     def test_new_order_shows_registration_step(self):
+        # سفارش تازه مستقیم وارد آماده‌سازی می‌شود؛ نمایش وضعیت «ثبت‌شده»
+        # برای سفارش‌های قدیمی (new) دست‌نخورده مانده است.
+        self._set_status("new")
         payload = self._track()
 
         self.assertEqual(payload["status"], "new")
@@ -258,7 +261,11 @@ class TrackingStatusDisplayTests(TestCase):
         ]
         progresses = []
         for status in chain:
-            self._set_status(status)
+            if status == order_status.STATUS_COOKING:
+                # دادهٔ قدیمی: مرحلهٔ آماده‌سازی بدون زمان شروع تایمر.
+                self._set_status(status, cooking_started_at=None, eta_at=None)
+            else:
+                self._set_status(status)
             progresses.append(self._track()["progress"])
 
         self.assertEqual(progresses, sorted(progresses), progresses)
@@ -339,8 +346,7 @@ class StatusTransitionApiTests(TestCase):
         return response.json()
 
     def test_full_kitchen_and_delivery_chain(self):
-        # new → cooking
-        self.assertEqual(self._post("accept").status_code, 200)
+        # ثبت سفارش → مستقیم «در حال آماده‌سازی» (بدون تأیید آشپزخانه)
         self.assertEqual(self._status(), "cooking")
 
         # cooking → ready (غذا آماده، هنوز تحویل نشده)
@@ -374,27 +380,30 @@ class StatusTransitionApiTests(TestCase):
         self.assertEqual(self._track()["progress"], 100)
 
     def test_cannot_skip_preparation_and_deliver(self):
+        # سفارش تازه مستقیم وارد آماده‌سازی می‌شود؛ این تست وضعیت قدیمی
+        # new (دادهٔ قبلی) را پوشش می‌دهد که نباید مستقیم «آماده» شود.
+        Order.objects.filter(id=self.order_id).update(
+            status="new", cooking_started_at=None, eta_at=None
+        )
+
         response = self._post("ready")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self._status(), "new")
 
     def test_cannot_dispatch_robot_before_food_is_ready(self):
-        self.assertEqual(self._post("accept").status_code, 200)
         self.assertEqual(self._post("send").status_code, 400)
         self.assertEqual(self._status(), "cooking")
 
     def test_cannot_accept_twice(self):
-        self.assertEqual(self._post("accept").status_code, 200)
+        # سفارش تازه از قبل در حال آماده‌سازی است؛ تأیید دوباره رد می‌شود.
         self.assertEqual(self._post("accept").status_code, 400)
         self.assertEqual(self._status(), "cooking")
 
     def test_cannot_reject_after_preparation_started(self):
-        self.assertEqual(self._post("accept").status_code, 200)
         self.assertEqual(self._post("reject").status_code, 400)
         self.assertEqual(self._status(), "cooking")
 
     def test_cannot_confirm_before_delivery_stage(self):
-        self.assertEqual(self._post("accept").status_code, 200)
         self.assertEqual(self._post("ready").status_code, 200)
 
         response = self.client.post(
@@ -407,6 +416,9 @@ class StatusTransitionApiTests(TestCase):
         self.assertEqual(self._status(), "ready")
 
     def test_rejected_order_cannot_move_forward(self):
+        # رد کردن فقط از وضعیت «جدید» مجاز است (سفارش همان لحظه به
+        # آماده‌سازی می‌رود، پس وضعیت را دستی به new برمی‌گردانیم).
+        Order.objects.filter(id=self.order_id).update(status="new")
         self.assertEqual(self._post("reject").status_code, 200)
         self.assertEqual(self._status(), "rejected")
 
@@ -467,7 +479,6 @@ class StatusTransitionApiTests(TestCase):
         self.assertEqual(payload["items"][0]["name"], "پیتزا")
 
     def test_send_sets_robot_travel_deadline(self):
-        self.assertEqual(self._post("accept").status_code, 200)
         self.assertEqual(self._post("ready").status_code, 200)
         response = self._post("send")
 

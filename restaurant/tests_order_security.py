@@ -85,7 +85,8 @@ class OrderTrackingSecurityTests(TestCase):
         body = response.json()
         self.assertTrue(body["success"])
         self.assertEqual(body["id"], order_id)
-        self.assertEqual(body["status"], "new")
+        # سفارش تازه بدون تأیید آشپزخانه وارد آماده‌سازی می‌شود.
+        self.assertEqual(body["status"], "cooking")
         self.assertEqual(body["table"], "1")
         self.assertEqual(len(body["items"]), 1)
 
@@ -254,7 +255,7 @@ class OrderTrackingSecurityTests(TestCase):
             )
 
         order = Order.objects.get(id=order_id)
-        self.assertEqual(order.status, "new")
+        self.assertEqual(order.status, "cooking")
 
     def test_customer_token_cannot_adjust_timer(self):
         order_id, token = self._new_order(self.owner)
