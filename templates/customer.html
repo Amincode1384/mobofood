@@ -406,7 +406,7 @@ button{font-family:inherit;cursor:pointer;}
 
 /* مرحله ۲: میز بزرگ + ۴ صندلی دورش */
 .chair-stage{
-  position:relative;width:min(320px,88vw);height:min(280px,70vh);
+  position:relative;width:min(260px,88vw);height:min(220px,60vh);
   margin:10px auto 0;display:grid;place-items:center;
   touch-action:none;
 }
@@ -429,7 +429,8 @@ button{font-family:inherit;cursor:pointer;}
 .chair-table-big.selected .chair-table-label{color:var(--green);}
 
 .chair-chair{
-  position:absolute;width:40px;height:40px;border-radius:10px;
+  position:absolute;top:50%;left:50%;width:40px;height:40px;border-radius:10px;
+  transform:translate(-50%,-50%) translate(var(--cx,0px), var(--cy,0px));
   background:rgba(247,245,240,.04);border:2px solid var(--line);
   cursor:pointer;transition:transform .2s var(--ease), border-color .2s, background .2s;
   display:grid;place-items:center;
@@ -439,14 +440,15 @@ button{font-family:inherit;cursor:pointer;}
   background:rgba(247,245,240,.06);border:1px solid rgba(247,245,240,.1);
 }
 
-/* موقعیت صندلی‌ها نسبت به میز */
-#chairTop{    top:0;    left:50%;transform:translate(-50%,-100%); margin-top:-18px;}
-#chairRight{  top:50%; right:0;   transform:translate(100%,-50%);margin-right:-18px;}
-#chairBottom{ top:100%; left:50%; transform:translate(-50%,100%);margin-bottom:-18px;}
-#chairLeft{   top:50%;  left:0;    transform:translate(-100%,-50%);margin-left:-18px;}
+/* موقعیت صندلی‌ها: نزدیک میز، مطابق مستطیل‌های مشخص‌شده */
+#chairTop{    --cy:-70px; }
+#chairRight{  --cx: 70px; }
+#chairBottom{ --cy: 70px; }
+#chairLeft{   --cx:-70px; }
 
 .chair-stage:hover .chair-chair:not(.occupied):not(.selected){
-  border-color:rgba(79,216,206,.4);transform:translate(-50%,-50%) scale(1.08);
+  border-color:rgba(79,216,206,.4);
+  transform:translate(-50%,-50%) translate(var(--cx,0px), var(--cy,0px)) scale(1.08);
 }
 /* only scale non-positioned states; for the positioned chairs handle hover via opacity/border */
 .chair-chair:hover{
@@ -463,10 +465,10 @@ button{font-family:inherit;cursor:pointer;}
   position:absolute;font-size:.62rem;color:var(--text-faint);
   font-family:'JetBrains Mono',monospace;letter-spacing:.03em;
 }
-#chairTop .chair-label{bottom:-16px;left:50%;transform:translateX(-50%);}r
-#chairRight .chair-label{left:calc(100% + 6px);top:50%;transform:translateY(-50%);}r
-#chairBottom .chair-label{top:-16px;left:50%;transform:translateX(-50%);}r
-#chairLeft .chair-label{right:calc(100% + 6px);top:50%;transform:translateY(-50%);}r
+#chairTop .chair-label{top:-16px;left:50%;transform:translateX(-50%);}
+#chairRight .chair-label{left:calc(100% + 6px);top:50%;transform:translateY(-50%);}
+#chairBottom .chair-label{bottom:-16px;left:50%;transform:translateX(-50%);}
+#chairLeft .chair-label{right:calc(100% + 6px);top:50%;transform:translateY(-50%);}
 
 .seat-phase-hint{
   text-align:center;font-size:.76rem;color:var(--text-faint);
