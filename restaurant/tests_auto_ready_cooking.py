@@ -19,7 +19,7 @@ from .order_ready import advance_expired_cooking_orders, mark_order_ready
 ORDERS_URL = "/api/orders/"
 
 
-def make_order(*, eta_delta=datetime.timedelta(minutes=5), status="cooking", table="8"):
+def make_order(*, eta_delta=datetime.timedelta(minutes=5), status="cooking", table="4"):
     """سفارش با زمان شروع پخت و مهلت مشخص (eta_delta منفی = زمان گذشته)."""
     now = timezone.now()
     order = Order.objects.create(
@@ -59,7 +59,7 @@ class AutoReadyTransitionTests(TestCase):
 
         missions = Mission.objects.filter(order=order)
         self.assertEqual(missions.count(), 1)
-        self.assertEqual(missions.first().destination_table, "8")
+        self.assertEqual(missions.first().destination_table, "4")
 
     def test_order_with_time_left_stays_cooking(self):
         order = make_order(eta_delta=datetime.timedelta(minutes=5))

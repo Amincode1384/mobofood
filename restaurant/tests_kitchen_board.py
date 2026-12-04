@@ -28,7 +28,7 @@ class BoardBase(TestCase):
         self.food = Food.objects.create(
             category=self.category, name="کباب", price=250000, stock=50
         )
-        self.order = Order.objects.create(table="5", total=250000, status="new")
+        self.order = Order.objects.create(table="4", total=250000, status="new")
         OrderItem.objects.create(
             order=self.order, name="کباب", quantity=2, price=250000, cooking_minutes=12
         )
@@ -154,7 +154,7 @@ class BoardCookingTimerTests(BoardBase):
 
     def _make_order(self, items):
         """items: لیستی از (name, cooking_minutes, quantity, price)."""
-        order = Order.objects.create(table="8", total=0, status="new")
+        order = Order.objects.create(table="4", total=0, status="new")
         for name, minutes, quantity, price in items:
             OrderItem.objects.create(
                 order=order,
@@ -254,8 +254,8 @@ class BoardCookingTimerTests(BoardBase):
 
 class BoardApiTests(BoardBase):
     def test_board_api_includes_ready_and_sent(self):
-        ready_order = Order.objects.create(table="6", total=1000, status="ready")
-        sent_order = Order.objects.create(table="7", total=2000, status="sent")
+        ready_order = Order.objects.create(table="4", total=1000, status="ready")
+        sent_order = Order.objects.create(table="4", total=2000, status="sent")
 
         data = self.client.get("/api/orders/").json()
         by_id = {row["id"]: row for row in data}
@@ -300,7 +300,7 @@ class BoardCookingQueueTests(BoardBase):
     """تست صف آماده‌سازی: سفارش‌های بعدی زمان سفارش‌های قبلی را اضافه می‌کنند."""
 
     def _make_order(self, items):
-        order = Order.objects.create(table="9", total=0, status="new")
+        order = Order.objects.create(table="4", total=0, status="new")
         for name, minutes, quantity, price in items:
             OrderItem.objects.create(
                 order=order,

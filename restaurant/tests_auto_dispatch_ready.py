@@ -20,7 +20,7 @@ from .order_ready import (
 ORDERS_URL = "/api/orders/"
 
 
-def make_order(*, eta_delta=datetime.timedelta(minutes=5), status="cooking", table="8"):
+def make_order(*, eta_delta=datetime.timedelta(minutes=5), status="cooking", table="4"):
     now = timezone.now()
     order = Order.objects.create(
         table=table,
@@ -57,7 +57,7 @@ class AutoDispatchReadyTests(TestCase):
 
     def test_ready_with_sent_stays_waiting(self):
         make_order(status="sent", eta_delta=datetime.timedelta(minutes=5), table="1")
-        cooking = make_order(eta_delta=datetime.timedelta(seconds=-5), table="8")
+        cooking = make_order(eta_delta=datetime.timedelta(seconds=-5), table="4")
 
         changed = advance_expired_cooking_orders()
 

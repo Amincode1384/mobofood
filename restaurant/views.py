@@ -1788,6 +1788,20 @@ def ready_order(request, id):
         )
 
 
+    # Destination must be a valid table number (server-authoritative).
+    destination = str(order.table)
+    try:
+        _validate_destination_table(destination)
+    except ValidationError as e:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": str(e.message),
+                "code": "invalid_destination_table",
+            },
+            status=400,
+        )
+
     if not was_ready:
         order.status = order_status.STATUS_READY
         # قانون صف ارسال: اگر سفارشی در «ارسال‌شده» باشد یا سفارش دیگری
@@ -1805,20 +1819,6 @@ def ready_order(request, id):
         else:
             order.auto_send_at = timezone.now() + timedelta(minutes=2)
         order.save(update_fields=["status", "auto_send_at"])
-
-    # Destination must be a valid table number (server-authoritative).
-    destination = str(order.table)
-    try:
-        _validate_destination_table(destination)
-    except ValidationError as e:
-        return JsonResponse(
-            {
-                "success": False,
-                "error": str(e.message),
-                "code": "invalid_destination_table",
-            },
-            status=400,
-        )
 
     # ایجاد Idempotent مأموریت (OneToOne در DB).
     # اگر مأموریتی برای سفارش ready بدون مأموریت وجود داشته باشد، ساخته می‌شود.

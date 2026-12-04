@@ -132,7 +132,7 @@ BACKUP_AUTO_INTERVAL_SECONDS = int(
 # تعداد کل میزهای سالن: تنها منبع حقیقت برای شماره میزهای ۱ تا ۶۴
 # (TABLE_01 .. TABLE_64). اعتبارسنجی، دیسپچ مأموریت، ربات و رابط کاربری
 # همگی باید از این مقدار بخوانند و آن را هاردکد نکنند.
-FLOOR_TOTAL_TABLES = 64
+FLOOR_TOTAL_TABLES = 4
 
 # Channel layer backend. In-memory keeps zero-config local dev/tests working;
 # Redis is required as soon as more than one process (Daphne + timer watcher,

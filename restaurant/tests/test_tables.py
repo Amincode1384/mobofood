@@ -26,9 +26,9 @@ from restaurant.validators import validate_table_number
 
 class FloorTotalTablesTests(SimpleTestCase):
 
-    def test_floor_total_tables_is_64(self):
-        self.assertEqual(settings.FLOOR_TOTAL_TABLES, 64)
-        self.assertEqual(get_floor_total_tables(), 64)
+    def test_floor_total_tables_is_4(self):
+        self.assertEqual(settings.FLOOR_TOTAL_TABLES, 4)
+        self.assertEqual(get_floor_total_tables(), 4)
 
     def test_generated_table_numbers_match_setting(self):
         expected = list(
@@ -37,7 +37,7 @@ class FloorTotalTablesTests(SimpleTestCase):
         self.assertEqual(get_table_numbers(), expected)
         self.assertEqual(len(get_table_numbers()), settings.FLOOR_TOTAL_TABLES)
         self.assertEqual(get_table_numbers()[0], 1)
-        self.assertEqual(get_table_numbers()[-1], 64)
+        self.assertEqual(get_table_numbers()[-1], 4)
 
     def test_max_table_number_comes_from_setting(self):
         self.assertEqual(get_max_table_number(), settings.FLOOR_TOTAL_TABLES)
@@ -45,12 +45,12 @@ class FloorTotalTablesTests(SimpleTestCase):
 
     def test_validators_read_same_setting(self):
         self.assertEqual(validate_table_number(1), 1)
-        self.assertEqual(validate_table_number(64), 64)
-        self.assertEqual(normalize_table_number(64), 64)
-        self.assertEqual(to_destination_id(64), "TABLE_64")
+        self.assertEqual(validate_table_number(4), 4)
+        self.assertEqual(normalize_table_number(4), 4)
+        self.assertEqual(to_destination_id(4), "TABLE_04")
 
     def test_out_of_range_and_non_numeric_tables_rejected(self):
-        for invalid in (0, 65, -1, "abc", None):
+        for invalid in (0, 5, -1, "abc", None):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValidationError):
                     validate_table_number(invalid)
