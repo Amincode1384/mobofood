@@ -295,3 +295,76 @@ class BoardApiTests(BoardBase):
 
         # مشتری هم همان وضعیت را می‌بیند (منبع: دیتابیس)
         self.assertEqual(self.status(), "sent")
+
+class BoardCookingQueueTests(BoardBase):
+    """تست صف آماده‌سازی: سفارش‌های بعدی زمان سفارش‌های قبلی را اضافه می‌کنند."""
+
+    def _make_order(self, items):
+        order = Order.objects.create(table="9", total=0, status="new")
+        for name, minutes, quantity, price in items:
+            OrderItem.objects.create(
+                order=order,
+                name=name,
+                quantity=quantity,
+                price=price,
+                cooking_minutes=minutes,
+            )
+        return order
+
+    def _accept(self, order):
+        return self.client.post(
+            f"/api/orders/{order.id}/accept/",
+            data=__import__("json").dumps({}),
+            content_type="application/json",
+        )
+
+    def test_first_order_has_no_queue(self):
+        order = self._make_order([("املت", 5, 1, 50000)])
+        response = self._accept(order)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total_cooking_minutes"], 5)
+
+    def test_second_order_adds_first_orders_time(self):
+        first = self._make_order([("املت", 10, 1, 50000)])
+        self._accept(first)
+
+        second = self._make_order([("کباب", 5, 1, 250000)])
+        response = self._accept(second)
+        self.assertEqual(response.status_code, 200)
+        # 5 + 10 = 15
+        self.assertEqual(response.json()["total_cooking_minutes"], 15)
+
+    def test_third_order_adds_all_previous(self):
+        self._accept(self._make_order([("املت", 10, 1, 50000)]))
+        self._accept(self._make_order([("کباب", 5, 1, 250000)]))
+
+        third = self._make_order([("استیک", 3, 1, 800000)])
+        response = self._accept(third)
+        self.assertEqual(response.status_code, 200)
+        # 3 + 10 + 5 = 18
+        self.assertEqual(response.json()["total_cooking_minutes"], 18)
+
+    def test_finished_order_not_counted_in_queue(self):
+        first = self._make_order([("املت", 10, 1, 50000)])
+        self._accept(first)
+        # first is marked ready -> no longer cooking
+        self.client.post(
+            f"/api/orders/{first.id}/ready/",
+            data=__import__("json").dumps({}),
+            content_type="application/json",
+        )
+
+        second = self._make_order([("کباب", 5, 1, 250000)])
+        response = self._accept(second)
+        self.assertEqual(response.status_code, 200)
+        # only its own time
+        self.assertEqual(response.json()["total_cooking_minutes"], 5)
+
+    def test_queue_multiplies_by_quantity(self):
+        first = self._make_order([("املت", 5, 2, 50000)])  # 10
+        self._accept(first)
+
+        second = self._make_order([("کباب", 12, 2, 250000)])  # 24
+        response = self._accept(second)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total_cooking_minutes"], 34)
