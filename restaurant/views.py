@@ -2689,11 +2689,22 @@ def resolve_order_issue(request, id):
     if action == "retry":
         order.status = "cooking"
         order.cooking_started_at = timezone.now()
-        total_cooking_minutes = sum(
+        own_cooking_minutes = sum(
             int(i.cooking_minutes) * int(i.quantity) for i in order.items.all()
         )
+        queue_minutes = 0
+        for other in Order.objects.filter(status="cooking"):
+            other_duration = sum(
+                int(i.cooking_minutes) * int(i.quantity)
+                for i in other.items.all()
+            )
+            if other_duration > 0:
+                queue_minutes += other_duration
+        total_cooking_minutes = own_cooking_minutes + queue_minutes
         if total_cooking_minutes > 0:
-            order.eta_at = order.cooking_started_at + timedelta(minutes=total_cooking_minutes)
+            order.eta_at = order.cooking_started_at + timedelta(
+                minutes=total_cooking_minutes
+            )
         order.customer_confirmed = None
         order.save(update_fields=["status", "cooking_started_at", "eta_at", "customer_confirmed"])
         broadcast_order_event("order_updated", serialize_order(order))
