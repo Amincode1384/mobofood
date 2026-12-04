@@ -509,7 +509,7 @@ class StatusTransitionApiTests(TestCase):
 
         self.assertEqual(Order.objects.get(id=self.order_id).status, "ready")
 
-    def test_cooking_timer_expiry_still_reaches_awaiting_confirmation(self):
+    def test_cooking_timer_expiry_moves_order_to_ready(self):
         from . import timer_watcher
 
         self._post("accept")
@@ -519,9 +519,8 @@ class StatusTransitionApiTests(TestCase):
 
         timer_watcher.run_once()
 
-        self.assertEqual(
-            Order.objects.get(id=self.order_id).status, "awaiting_confirmation"
-        )
+        # پایان زمان آماده‌سازی = «آمادهٔ ارسال» (نه تحویل و نه انتظار تأیید)
+        self.assertEqual(Order.objects.get(id=self.order_id).status, "ready")
 
     def test_timer_expiry_reaches_awaiting_confirmation_not_done(self):
         self._post("accept")

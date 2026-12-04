@@ -151,6 +151,16 @@ body{
   background:var(--card);color:var(--ink);font-family:'JetBrains Mono',monospace;font-weight:700;font-size:1rem;
 }
 
+/* ===== جمع زمان آماده‌سازی (جای دکمهٔ «آماده شد») ===== */
+.oc-total-cook{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin-top:12px;padding:14px 16px;background:var(--blue-bg);border-radius:14px;
+}
+.oc-total-cook .otc-label{
+  display:flex;align-items:center;gap:8px;font-weight:800;font-size:.95rem;color:var(--blue);
+}
+.oc-total-cook .timer-digits{font-size:1.6rem;min-width:96px;}
+
 /* ===== آماده / ارسال با ربات ===== */
 .dispatch-msg{
   display:flex;align-items:center;gap:10px;justify-content:center;

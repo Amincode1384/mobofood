@@ -343,25 +343,16 @@ function itemsHtml(order) {
     return (order.items || []).map(i => `🍽 ${i.name} <span>× ${i.quantity}</span>`).join("<br>");
 }
 
-// Per-food cooking timer rows for the "cooking" column: each ordered food
-// gets its own countdown based on its own cooking_minutes.
-function cookingItemsHtml(order) {
-    const items = order.items || [];
-    if (!items.length) return itemsHtml(order);
+// مهلت آماده‌سازی کل سفارش = Σ (زمان هر غذا × تعداد) از لحظهٔ شروع پخت.
+// سرور همان را در eta_at می‌فرستد؛ اگر نبود، همین‌جا حساب می‌شود.
+function orderCookingEtaIso(order) {
+    if (order.eta_at) return order.eta_at;
     const startedMs = order.cooking_started_at ? new Date(order.cooking_started_at).getTime() : serverNowMs();
-    const rows = items.map(i => {
-        const minutes = Number(i.cooking_minutes) || 0;
-        const etaMs = startedMs + minutes * 60000;
-        const remaining = Math.max(0, Math.floor((etaMs - serverNowMs()) / 1000));
-        return `
-            <div class="oc-item-timer">
-                <span class="oc-item-name">${i.name} <span>× ${i.quantity}</span></span>
-                <span class="timer-digits mono" data-item-eta="${etaMs}">${formatMMSS(remaining)}</span>
-                <input class="timer-min-input" type="number" min="1" step="1" value="${minutes}" onchange="setItemCookingMinutes(${order.id}, ${i.id}, this.value)" />
-            </div>
-        `;
-    }).join("<br>");
-    return rows;
+    const totalMinutes = (order.items || []).reduce(
+        (sum, i) => sum + (Number(i.cooking_minutes) || 0) * (Number(i.quantity) || 0),
+        0
+    );
+    return new Date(startedMs + totalMinutes * 60000).toISOString();
 }
 
 function formatMMSS(seconds) {
@@ -405,13 +396,18 @@ function fillCardContent(card, order) {
     }
 
     if (order.status === "cooking") {
+        // جای دکمهٔ «آماده شد»: جمع زمان آماده‌سازی غذاها به شکل شمارش معکوس.
+        // با رسیدن به صفر، سفارش خودکار به ستون «آمادهٔ ارسال» می‌رود.
+        const etaIso = orderCookingEtaIso(order);
+        const remaining = Math.max(0, Math.floor((new Date(etaIso).getTime() - serverNowMs()) / 1000));
         card.innerHTML = `
             <div class="oc-head"><span class="oc-id">سفارش #${order.id}</span><span class="oc-badge cooking">در حال آماده‌سازی</span></div>
             <div class="oc-table"><i class="bi bi-grid-3x3-gap-fill"></i>میز ${order.table}</div>
             ${nameLine}
-            <div class="oc-items">${cookingItemsHtml(order)}</div>
-            <div class="oc-actions">
-                <button class="btn-huge btn-dispatch" onclick="markOrderReady(${order.id})"><i class="bi bi-check2-circle"></i> آماده شد</button>
+            <div class="oc-items">${itemsHtml(order)}</div>
+            <div class="oc-total-cook">
+                <span class="otc-label"><i class="bi bi-hourglass-split"></i> جمع زمان آماده‌سازی</span>
+                <span class="timer-digits mono" data-eta="${etaIso}" data-auto-ready="${order.id}">${formatMMSS(remaining)}</span>
             </div>
         `;
         return;
@@ -561,13 +557,23 @@ function refreshMissionCount() {
 // Local per-second countdown (purely visual — server is authoritative
 // and will broadcast order_updated the moment a timer actually expires)
 // ===============================
+// سفارش‌هایی که برایشان «آماده شد» خودکار فرستادیم (جلوگیری از درخواست تکراری)
+const autoReadySent = new Set();
+
 function tickTimers() {
-    document.querySelectorAll('.timer-digits[data-eta], .timer-digits[data-item-eta]').forEach(el => {
-        const eta = el.dataset.eta || el.dataset.itemEta;
+    document.querySelectorAll('.timer-digits[data-eta]').forEach(el => {
+        const eta = el.dataset.eta;
         if (!eta) return;
         const remaining = Math.max(0, Math.floor((new Date(eta).getTime() - serverNowMs()) / 1000));
         el.textContent = formatMMSS(remaining);
         el.classList.toggle("urgent", remaining <= 30);
+
+        // پایان زمان آماده‌سازی → سفارش خودکار به «آمادهٔ ارسال» می‌رود
+        const orderId = el.dataset.autoReady;
+        if (remaining === 0 && orderId && !autoReadySent.has(orderId)) {
+            autoReadySent.add(orderId);
+            markOrderReady(orderId);
+        }
     });
 }
 setInterval(tickTimers, 1000);
@@ -602,9 +608,7 @@ function rejectOrder(id) {
     if (!confirm("رد کردن این سفارش قطعیه؟")) return;
     postAction(`/api/orders/${id}/reject/`);
 }
-function setItemCookingMinutes(orderId, itemId, minutes) { postAction(`/api/orders/${orderId}/items/${itemId}/cooking_minutes/`, { minutes: Number(minutes) }); }
-
-// غذا آماده شد (تحویل نشده) → ستون «آماده / در حال ارسال»
+// پایان تایمر آماده‌سازی (خودکار یا دستی) → ستون «آماده / در حال ارسال»
 function markOrderReady(id) { postAction(`/api/orders/${id}/ready/`); }
 
 // ارسال با ربات → وضعیت sent (هنوز تحویل‌شده محسوب نمی‌شود)

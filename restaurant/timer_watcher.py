@@ -28,7 +28,7 @@ def run_once():
     یک دور بررسی زمان‌ها (بدون Thread — قابل تست).
 
     دو انتقال زمان‌محور:
-      1. cooking → awaiting_confirmation  (پایان زمان آماده‌سازی)
+      1. cooking → ready                  (پایان زمان آماده‌سازی: خودکار به «آمادهٔ ارسال»)
       2. sent    → awaiting_confirmation  (پایان زمان سفر ربات)
 
     هیچ‌کدام سفارش را «تحویل‌شده» نمی‌کنند؛ `done` فقط با تأیید دریافت
@@ -38,35 +38,34 @@ def run_once():
 
     from .events import broadcast_order_event
     from .models import Order
+    from .order_ready import advance_expired_cooking_orders
     from .views import serialize_order
     from . import order_statuses as order_status
 
     now = timezone.now()
-    changed = 0
 
-    transitions = [
-        # (وضعیت فعلی، وضعیت مقصد)
-        (order_status.STATUS_COOKING, order_status.STATUS_AWAITING_CONFIRMATION),
-        (order_status.STATUS_SENT, order_status.STATUS_AWAITING_CONFIRMATION),
-    ]
+    # پایان آماده‌سازی → «آمادهٔ ارسال» (+ مأموریت ربات Idempotent)
+    changed = advance_expired_cooking_orders(now=now)
 
-    for current, target in transitions:
-        expired = Order.objects.filter(
-            status=current,
-            eta_at__isnull=False,
-            eta_at__lte=now,
+    # پایان مسیر ربات → منتظر تأیید تحویل
+    current = order_status.STATUS_SENT
+    target = order_status.STATUS_AWAITING_CONFIRMATION
+    expired = Order.objects.filter(
+        status=current,
+        eta_at__isnull=False,
+        eta_at__lte=now,
+    )
+    for order in expired:
+        if not order_status.can_transition(order.status, target):
+            continue
+
+        order.status = target
+        order.save(update_fields=["status"])
+        broadcast_order_event("order_updated", serialize_order(order))
+        logger.info(
+            "Order #%s %s timer expired -> %s", order.id, current, target
         )
-        for order in expired:
-            if not order_status.can_transition(order.status, target):
-                continue
-
-            order.status = target
-            order.save(update_fields=["status"])
-            broadcast_order_event("order_updated", serialize_order(order))
-            logger.info(
-                "Order #%s %s timer expired -> %s", order.id, current, target
-            )
-            changed += 1
+        changed += 1
 
     return changed
 

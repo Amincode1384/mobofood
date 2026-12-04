@@ -28,6 +28,7 @@ from .models import (
     can_replace_mission_for_order,
 )
 from .events import broadcast_order_event, broadcast_order_removed
+from .order_ready import advance_expired_cooking_orders
 from .error_logs import SystemErrorLog, LEVEL_CHOICES, SOURCE_CHOICES
 from .validators import validate_optional_phone, validate_table_number
 from .table_config import get_table_numbers, get_floor_total_tables
@@ -1536,6 +1537,10 @@ def get_seats_status(request):
 
 @_kitchen_api_required
 def get_orders(request):
+
+    # اگر زمان آماده‌سازی سفارشی تمام شده باشد، همان لحظه خودکار به
+    # «آمادهٔ ارسال» می‌رود تا برد آشپزخانه هیچ‌وقت کارت با زمان 00:00 نشان ندهد.
+    advance_expired_cooking_orders()
 
     orders = Order.objects.filter(
         status__in=[
