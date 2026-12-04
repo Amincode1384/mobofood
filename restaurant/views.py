@@ -28,7 +28,11 @@ from .models import (
     can_replace_mission_for_order,
 )
 from .events import broadcast_order_event, broadcast_order_removed
-from .order_ready import advance_expired_cooking_orders
+from .order_ready import (
+    advance_expired_cooking_orders,
+    advance_expired_ready_orders,
+    schedule_next_ready_dispatch,
+)
 from .error_logs import SystemErrorLog, LEVEL_CHOICES, SOURCE_CHOICES
 from .validators import validate_optional_phone, validate_table_number
 from .table_config import get_table_numbers, get_floor_total_tables
@@ -93,6 +97,7 @@ def serialize_order(order):
         # this instead of trusting a server-pushed "remaining_seconds" that
         # would go stale between events.
         "eta_at": order.eta_at.isoformat() if order.eta_at else None,
+        "auto_send_at": order.auto_send_at.isoformat() if order.auto_send_at else None,
         "cooking_started_at": order.cooking_started_at.isoformat() if order.cooking_started_at else None,
         "remaining_seconds": remaining_seconds,
         "customer_confirmed": order.customer_confirmed,
@@ -1538,9 +1543,11 @@ def get_seats_status(request):
 @_kitchen_api_required
 def get_orders(request):
 
-    # اگر زمان آماده‌سازی سفارشی تمام شده باشد، همان لحظه خودکار به
-    # «آمادهٔ ارسال» می‌رود تا برد آشپزخانه هیچ‌وقت کارت با زمان 00:00 نشان ندهد.
+    # اگر زمان آماده‌سازی/ارسال سفارشی تمام شده باشد، همان لحظه خودکار
+    # به وضعیت بعدی می‌رود.
     advance_expired_cooking_orders()
+    advance_expired_ready_orders()
+    schedule_next_ready_dispatch()
 
     orders = Order.objects.filter(
         status__in=[
@@ -1783,7 +1790,21 @@ def ready_order(request, id):
 
     if not was_ready:
         order.status = order_status.STATUS_READY
-        order.save(update_fields=["status"])
+        # قانون صف ارسال: اگر سفارشی در «ارسال‌شده» باشد یا سفارش دیگری
+        # تایمر ارسال داشته باشد، منتظر می‌ماند؛ در غیر این صورت پس از
+        # ۲ دقیقه خودکار ارسال می‌شود.
+        has_sent = Order.objects.filter(status=order_status.STATUS_SENT).exists()
+        has_pending = (
+            (not has_sent)
+            and Order.objects.filter(
+                status=order_status.STATUS_READY, auto_send_at__isnull=False
+            ).exists()
+        )
+        if has_sent or has_pending:
+            order.auto_send_at = None
+        else:
+            order.auto_send_at = timezone.now() + timedelta(minutes=2)
+        order.save(update_fields=["status", "auto_send_at"])
 
     # Destination must be a valid table number (server-authoritative).
     destination = str(order.table)
@@ -1934,15 +1955,20 @@ def send_order(request, id):
         )
 
     order.status = order_status.STATUS_SENT
+    order.auto_send_at = None
 
     # زمان تقریبی رسیدن ربات به میز. پس از این زمان سفارش به «در انتظار
     # تأیید تحویل» می‌رود؛ هیچ‌گاه مستقیماً «تحویل‌شده» نمی‌شود.
     travel_seconds = max(int(getattr(settings, "ROBOT_DELIVERY_SECONDS", 60)), 1)
     order.eta_at = timezone.now() + timedelta(seconds=travel_seconds)
 
-    order.save(update_fields=["status", "eta_at"])
+    order.save(update_fields=["status", "eta_at", "auto_send_at"])
 
     broadcast_order_event("order_updated", serialize_order(order))
+
+    # اسلات ارسال خالی نیست (همین سفارش sent شد)؛ زمان‌بندی بعدی بعداً
+    # هنگام خالی شدن اسلات انجام می‌شود.
+    schedule_next_ready_dispatch()
 
     # ارسال سفارش → پیشبرد مأموریت به in_progress
     mission.status = Mission.STATUS_IN_PROGRESS
@@ -2712,6 +2738,7 @@ def resolve_order_issue(request, id):
         order.status = "done"
         order.save(update_fields=["status"])
         broadcast_order_removed(order.id)
+        schedule_next_ready_dispatch()
     else:
         return JsonResponse({"success": False, "error": "عملیات نامعتبر."}, status=400)
 

@@ -141,6 +141,10 @@ class Order(models.Model):
     # clock drift / network lag) instead of the server ticking every second.
     eta_at = models.DateTimeField(null=True, blank=True)
 
+    # NEW: when a ready order should auto-dispatch to "sent" (2-min delay),
+    # if no other order is currently in "sent". Null = waiting for a sent slot.
+    auto_send_at = models.DateTimeField(null=True, blank=True)
+
     # NEW: set once the customer responds to the "did you receive it?"
     # prompt that appears when eta_at is reached. None = not answered yet.
     customer_confirmed = models.BooleanField(null=True, blank=True, default=None)

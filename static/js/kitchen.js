@@ -414,6 +414,13 @@ function fillCardContent(card, order) {
     }
 
     if (order.status === "ready") {
+        const autoSendIso = order.auto_send_at || null;
+        const autoSendBlock = autoSendIso ? `
+            <div class="oc-total-cook">
+                <span class="otc-label"><i class="bi bi-robot"></i> ارسال خودکار</span>
+                <span class="timer-digits mono" data-eta="${autoSendIso}" data-auto-send="${order.id}">${formatMMSS(Math.max(0, Math.floor((new Date(autoSendIso).getTime() - serverNowMs()) / 1000)))}</span>
+            </div>
+        ` : `<div class="dispatch-msg"><i class="bi bi-hourglass-split"></i> در انتظار خالی شدن اسلات ارسال...</div>`;
         card.innerHTML = `
             <div class="oc-head"><span class="oc-id">سفارش #${order.id}</span><span class="oc-badge ready">آماده تحویل</span></div>
             <div class="oc-table"><i class="bi bi-grid-3x3-gap-fill"></i>میز ${order.table}</div>
@@ -421,9 +428,7 @@ function fillCardContent(card, order) {
             <div class="oc-items">${itemsHtml(order)}</div>
             <div class="oc-total">${Number(order.total).toLocaleString()} تومان</div>
             <div class="dispatch-msg"><i class="bi bi-check2-circle"></i> غذا آماده است — هنوز تحویل نشده</div>
-            <div class="oc-actions">
-                <button class="btn-huge btn-dispatch" onclick="sendToRobot(${order.id})"><i class="bi bi-robot"></i> ارسال با ربات</button>
-            </div>
+            ${autoSendBlock}
         `;
         return;
     }
@@ -559,6 +564,8 @@ function refreshMissionCount() {
 // ===============================
 // سفارش‌هایی که برایشان «آماده شد» خودکار فرستادیم (جلوگیری از درخواست تکراری)
 const autoReadySent = new Set();
+// سفارش‌هایی که برایشان «ارسال خودکار» فرستادیم (جلوگیری از درخواست تکراری)
+const autoSendSent = new Set();
 
 function tickTimers() {
     document.querySelectorAll('.timer-digits[data-eta]').forEach(el => {
@@ -569,10 +576,17 @@ function tickTimers() {
         el.classList.toggle("urgent", remaining <= 30);
 
         // پایان زمان آماده‌سازی → سفارش خودکار به «آمادهٔ ارسال» می‌رود
-        const orderId = el.dataset.autoReady;
-        if (remaining === 0 && orderId && !autoReadySent.has(orderId)) {
-            autoReadySent.add(orderId);
-            markOrderReady(orderId);
+        const readyId = el.dataset.autoReady;
+        if (remaining === 0 && readyId && !autoReadySent.has(readyId)) {
+            autoReadySent.add(readyId);
+            markOrderReady(readyId);
+        }
+
+        // پایان تایمر ۲ دقیقهٔ ارسال خودکار → سفارش به «ارسال‌شده» می‌رود
+        const sendId = el.dataset.autoSend;
+        if (remaining === 0 && sendId && !autoSendSent.has(sendId)) {
+            autoSendSent.add(sendId);
+            sendToRobot(sendId);
         }
     });
 }

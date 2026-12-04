@@ -63,11 +63,17 @@ class KitchenConsumer(AsyncJsonWebsocketConsumer):
         # Local import to avoid any app-loading order issues at startup.
         from .views import serialize_order
         from .models import Order
-        from .order_ready import advance_expired_cooking_orders
+        from .order_ready import (
+            advance_expired_cooking_orders,
+            advance_expired_ready_orders,
+            schedule_next_ready_dispatch,
+        )
 
-        # سفارش‌هایی که زمان آماده‌سازی‌شان گذشته، پیش از ارسال Snapshot
-        # خودکار به «آمادهٔ ارسال» منتقل می‌شوند.
+        # سفارش‌هایی که زمان آماده‌سازی/ارسال‌شان گذشته، پیش از ارسال Snapshot
+        # خودکار به وضعیت بعدی منتقل می‌شوند.
         advance_expired_cooking_orders()
+        advance_expired_ready_orders()
+        schedule_next_ready_dispatch()
 
         orders = Order.objects.filter(
             status__in=["new", "cooking", "awaiting_confirmation", "ready"]

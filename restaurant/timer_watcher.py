@@ -38,7 +38,11 @@ def run_once():
 
     from .events import broadcast_order_event
     from .models import Order
-    from .order_ready import advance_expired_cooking_orders
+    from .order_ready import (
+        advance_expired_cooking_orders,
+        advance_expired_ready_orders,
+        schedule_next_ready_dispatch,
+    )
     from .views import serialize_order
     from . import order_statuses as order_status
 
@@ -46,6 +50,9 @@ def run_once():
 
     # پایان آماده‌سازی → «آمادهٔ ارسال» (+ مأموریت ربات Idempotent)
     changed = advance_expired_cooking_orders(now=now)
+
+    # پایان تایمر ۲ دقیقهٔ ارسال خودکار → «ارسال‌شده»
+    changed += advance_expired_ready_orders(now=now)
 
     # پایان مسیر ربات → منتظر تأیید تحویل
     current = order_status.STATUS_SENT
@@ -66,6 +73,9 @@ def run_once():
             "Order #%s %s timer expired -> %s", order.id, current, target
         )
         changed += 1
+
+    # اگر اسلات «ارسال‌شده» خالی شده، اولین سفارش منتظر زمان‌بندی شود.
+    schedule_next_ready_dispatch(now=now)
 
     return changed
 
