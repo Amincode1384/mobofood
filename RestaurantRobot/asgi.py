@@ -21,6 +21,12 @@ from channels.auth import AuthMiddlewareStack  # noqa: E402
 from channels.routing import ProtocolTypeRouter, URLRouter  # noqa: E402
 from restaurant.routing import websocket_urlpatterns  # noqa: E402
 
+# هر بار بالا آمدن سرور، سفارش‌ها و رزروهای قبلی پاک می‌شوند تا همهٔ
+# میزها و صندلی‌ها خالی شروع کنند (فقط شروع سرور، نه ریفرش صفحه).
+from restaurant.startup_reset import reset_operational_state  # noqa: E402
+
+reset_operational_state()
+
 application = ProtocolTypeRouter({
     "http": django_asgi_app,
     # AuthMiddlewareStack لازم است تا scope["user"] برای کنترل دسترسی
