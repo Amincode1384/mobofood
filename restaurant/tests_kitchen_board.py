@@ -30,7 +30,7 @@ class BoardBase(TestCase):
         )
         self.order = Order.objects.create(table="5", total=250000, status="new")
         OrderItem.objects.create(
-            order=self.order, name="کباب", quantity=2, price=250000
+            order=self.order, name="کباب", quantity=2, price=250000, cooking_minutes=12
         )
 
     def post(self, action, payload=None):
@@ -145,7 +145,32 @@ class BoardFlowTests(BoardBase):
 
 
 class BoardCookingTimerTests(BoardBase):
-    """تایمر زمان پخت هر غذای سفارش + جمع زمان‌های پخت برای «در حال اِماده‌سازی»."""
+    """تایمر زمان پخت هر غذای سفارش + جمع (زمان × تعداد) برای «در حال اِماده‌سازی»."""
+
+    def _eta_minutes_from_start(self, order=None):
+        order = order or self.order
+        order.refresh_from_db()
+        return int((order.eta_at - order.cooking_started_at).total_seconds() // 60)
+
+    def _make_order(self, items):
+        """items: لیستی از (name, cooking_minutes, quantity, price)."""
+        order = Order.objects.create(table="8", total=0, status="new")
+        for name, minutes, quantity, price in items:
+            OrderItem.objects.create(
+                order=order,
+                name=name,
+                quantity=quantity,
+                price=price,
+                cooking_minutes=minutes,
+            )
+        return order
+
+    def _accept(self, order):
+        return self.client.post(
+            f"/api/orders/{order.id}/accept/",
+            data=json.dumps({}),
+            content_type="application/json",
+        )
 
     def _post_item_timer(self, item_id, payload):
         return self.client.post(
@@ -154,58 +179,74 @@ class BoardCookingTimerTests(BoardBase):
             content_type="application/json",
         )
 
-    def test_cooking_timer_defaults_to_five_minutes_on_accept(self):
+    def test_cooking_timer_starts_at_per_food_total(self):
+        order = self._make_order([("املت", 5, 1, 50000)])
+        response = self._accept(order)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total_cooking_minutes"], 5)
+        self.assertEqual(self._eta_minutes_from_start(order), 5)
+
+    def test_cooking_timer_for_single_kabab(self):
+        order = self._make_order([("کباب", 12, 1, 250000)])
+        response = self._accept(order)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total_cooking_minutes"], 12)
+        self.assertEqual(self._eta_minutes_from_start(order), 12)
+
+    def test_cooking_times_of_multiple_foods_are_summed(self):
+        order = self._make_order([("املت", 5, 1, 50000), ("کباب", 12, 1, 250000)])
+        response = self._accept(order)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total_cooking_minutes"], 17)
+        self.assertEqual(self._eta_minutes_from_start(order), 17)
+
+    def test_cooking_time_multiplies_by_quantity(self):
+        order = self._make_order([("املت", 5, 2, 100000)])
+        response = self._accept(order)
+        self.assertEqual(response.json()["total_cooking_minutes"], 10)
+
+        order = self._make_order([("کباب", 12, 2, 500000)])
+        response = self._accept(order)
+        self.assertEqual(response.json()["total_cooking_minutes"], 24)
+
+        order = self._make_order([("املت", 5, 2, 100000), ("کباب", 12, 1, 250000)])
+        response = self._accept(order)
+        self.assertEqual(response.json()["total_cooking_minutes"], 22)
+
+    def test_many_foods_cooking_times_are_summed(self):
+        order = self._make_order([
+            ("املت", 5, 1, 50000),
+            ("کباب", 12, 1, 250000),
+            ("استیک", 20, 1, 800000),
+        ])
+        response = self._accept(order)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total_cooking_minutes"], 37)
+
+    def test_accept_without_cooking_time_is_rejected(self):
+        order = self._make_order([("کباب", 0, 1, 250000)])
+        response = self._accept(order)
+
+        self.assertEqual(response.status_code, 400)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "new")
+
+    def test_item_cooking_minutes_update_recomputes_order_eta(self):
         response = self.post("accept")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.status(), "cooking")
-
-        self.order.refresh_from_db()
-        self.assertIsNotNone(self.order.eta_at)
-        self.assertAlmostEqual(
-            (self.order.eta_at - self.order.cooking_started_at).total_seconds(),
-            300,
-            delta=5,
-        )
-
-    def test_each_food_cooking_minutes_are_set_independently(self):
-        self.post("accept")
 
         item = self.order.items.get()
-        response = self._post_item_timer(item.id, {"minutes": 12})
+        response = self._post_item_timer(item.id, {"minutes": 20})
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["success"])
-
-        item.refresh_from_db()
-        self.assertEqual(int(item.cooking_minutes), 12)
-        self.order.refresh_from_db()
-        self.assertEqual(
-            self.order.eta_at,
-            self.order.cooking_started_at + timedelta(minutes=12),
-        )
-
-    def test_multiple_foods_cooking_times_are_summed(self):
-        self.post("accept")
-
-        item_a = self.order.items.get()
-        OrderItem.objects.create(order=self.order, name="اسپاگتی", quantity=1, price=120000)
-        item_b = self.order.items.filter(name="اسپاگتی").get()
-
-        self.assertEqual(
-            self._post_item_timer(item_a.id, {"minutes": 12}).status_code, 200
-        )
-        self.assertEqual(
-            self._post_item_timer(item_b.id, {"minutes": 5}).status_code, 200
-        )
+        self.assertEqual(response.json()["total_cooking_minutes"], 40)
 
         self.order.refresh_from_db()
-        total_minutes = sum(
-            int(i.cooking_minutes) for i in self.order.items.all()
-        )
-        self.assertEqual(total_minutes, 17)
-        self.assertEqual(
-            self.order.eta_at,
-            self.order.cooking_started_at + timedelta(minutes=17),
-        )
+        self.assertEqual(self._eta_minutes_from_start(), 40)
 
 
 class BoardApiTests(BoardBase):

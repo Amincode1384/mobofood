@@ -76,7 +76,11 @@ class TrackingStatusDisplayTests(TestCase):
 
         self.category = Category.objects.create(name="غذای وضعیت", icon="🍽")
         self.food = Food.objects.create(
-            category=self.category, name="کباب", price=120000, stock=100
+            category=self.category,
+            name="کباب",
+            price=120000,
+            stock=100,
+            cooking_minutes=5,
         )
         self.client = Client(enforce_csrf_checks=False)
         self.order_id, self.token = self._create_order()
@@ -291,7 +295,11 @@ class StatusTransitionApiTests(TestCase):
         cache.clear()
         self.category = Category.objects.create(name="غذای انتقال", icon="🍽")
         self.food = Food.objects.create(
-            category=self.category, name="پیتزا", price=100000, stock=100
+            category=self.category,
+            name="پیتزا",
+            price=100000,
+            stock=100,
+            cooking_minutes=5,
         )
         self.client = Client(enforce_csrf_checks=False)
         # Kitchen actions are staff-only; keep the public client for creating

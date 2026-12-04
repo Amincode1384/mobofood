@@ -12,6 +12,7 @@
     var priceInput = document.getElementById("mmPrice");
     var stockInput = document.getElementById("mmStock");
     var descInput = document.getElementById("mmDesc");
+    var cookingInput = document.getElementById("mmCookingMinutes");
     var imageInput = document.getElementById("mmImage");
     var previewBox = document.getElementById("mmPreview");
     var previewImg = document.getElementById("mmPreviewImg");
@@ -46,6 +47,7 @@
     var ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
     var NAME_MAX = 100;
     var DESC_MAX = 1000;
+    var COOKING_MAX = 240; // هم‌راستا با MAX_FOOD_COOKING_MINUTES در بک‌اند
 
     var inFlight = false;
     var previewUrl = null;
@@ -61,6 +63,7 @@
         name: "mmName",
         price: "mmPrice",
         stock: "mmStock",
+        cooking_minutes: "mmCookingMinutes",
         description: "mmDesc",
         category_id: "mmCategory",
         image: "mmImage"
@@ -70,6 +73,7 @@
         name: "نام غذا",
         price: "قیمت",
         stock: "موجودی",
+        cooking_minutes: "مدت‌زمان آماده‌سازی",
         description: "توضیحات",
         category_id: "دسته‌بندی",
         image: "تصویر"
@@ -233,7 +237,7 @@
 
     clearImageBtn.addEventListener("click", clearImage);
 
-    [nameInput, priceInput, stockInput, descInput, categorySelect].forEach(function (el) {
+    [nameInput, priceInput, stockInput, cookingInput, descInput, categorySelect].forEach(function (el) {
         el.addEventListener("input", function () { clearError(el.name); });
         el.addEventListener("change", function () { clearError(el.name); });
     });
@@ -265,6 +269,19 @@
             fail("stock", "موجودی باید یک عدد صحیح و نامنفی باشد.", stockInput);
         }
 
+        var minutes = parsePositiveInt(cookingInput.value);
+        if (minutes === null) {
+            fail("cooking_minutes", "مدت‌زمان آماده‌سازی را به دقیقه و با عدد صحیح وارد کنید.", cookingInput);
+        } else if (minutes < 1) {
+            fail("cooking_minutes", "مدت‌زمان آماده‌سازی باید بیشتر از صفر دقیقه باشد.", cookingInput);
+        } else if (minutes > COOKING_MAX) {
+            fail(
+                "cooking_minutes",
+                "مدت‌زمان آماده‌سازی نمی‌تواند بیشتر از " + COOKING_MAX + " دقیقه باشد.",
+                cookingInput
+            );
+        }
+
         if (descInput.value.trim().length > DESC_MAX) {
             fail("description", "توضیحات نباید بیشتر از " + DESC_MAX + " کاراکتر باشد.", descInput);
         }
@@ -294,6 +311,17 @@
             "</button>";
     }
 
+    // برچسب «مدت‌زمان آماده‌سازی» در هر ردیف فهرست منو.
+    function minutesTagLabel(minutes) {
+        return minutes
+            ? "⏱ " + minutes + " دقیقه آماده‌سازی"
+            : "⏱ زمان آماده‌سازی تعیین نشده";
+    }
+
+    function minutesTagHtml(minutes) {
+        return '<small class="mm-min-tag">' + minutesTagLabel(minutes) + "</small>";
+    }
+
     function rowHtml(food) {
         var thumb = food.image
             ? '<img src="' + esc(food.image) + '" alt="' + esc(food.name) + '">'
@@ -303,15 +331,17 @@
             : "";
         var inStock = Number(food.stock) > 0;
         var isActive = food.is_active !== false;
+        var minutes = Number(food.cooking_minutes) || 0;
 
         return '<li class="mm-row' + (isActive ? "" : " is-inactive") + '" data-id="' + esc(food.id) + '"' +
             ' data-name="' + esc(food.name) + '"' +
             ' data-price="' + esc(food.price) + '"' +
             ' data-stock="' + esc(food.stock) + '"' +
+            ' data-cooking-minutes="' + minutes + '"' +
             ' data-active="' + (isActive ? "1" : "0") + '"' +
             ' data-description="' + esc(food.description || "") + '">' +
             '<div class="mm-thumb">' + thumb + "</div>" +
-            '<div class="mm-info"><strong>' + esc(food.name) + "</strong>" + desc + "</div>" +
+            '<div class="mm-info"><strong>' + esc(food.name) + "</strong>" + desc + minutesTagHtml(minutes) + "</div>" +
             '<div class="mm-price">' + esc(food.price) + " تومان</div>" +
             '<span class="mm-badge ' + (inStock ? "in" : "out") + '" data-badge>' +
             (inStock ? "موجود" : "ناموجود") + "</span>" +
@@ -379,6 +409,17 @@
         row.setAttribute("data-price", String(food.price));
         row.setAttribute("data-stock", String(food.stock));
         row.setAttribute("data-description", food.description || "");
+
+        var minutes = Number(food.cooking_minutes) || 0;
+        row.setAttribute("data-cooking-minutes", String(minutes));
+
+        var minutesTag = row.querySelector(".mm-min-tag");
+        if (!minutesTag) {
+            var infoBox = row.querySelector(".mm-info");
+            if (infoBox) infoBox.insertAdjacentHTML("beforeend", minutesTagHtml(minutes));
+        } else {
+            minutesTag.textContent = minutesTagLabel(minutes);
+        }
 
         var strong = row.querySelector(".mm-info strong");
         if (strong) strong.textContent = food.name;
@@ -552,7 +593,8 @@
         return normalizeForCompare(nameInput.value) !== baseline.name ||
             normalizeForCompare(priceInput.value) !== baseline.price ||
             normalizeForCompare(descInput.value) !== baseline.description ||
-            normalizeForCompare(stockInput.value) !== baseline.stock;
+            normalizeForCompare(stockInput.value) !== baseline.stock ||
+            normalizeForCompare(cookingInput.value) !== baseline.cooking;
     }
 
     function setEditUi(isEditing) {
@@ -606,11 +648,17 @@
         stockInput.value = row.getAttribute("data-stock") || "0";
         descInput.value = row.getAttribute("data-description") || "";
 
+        // مقدار ۰ یعنی «هنوز تعیین نشده»؛ فرم خالی نشان می‌دهد تا صفرِ
+        // نامعتبر ذخیره نشود و مدیر مجبور به وارد کردن زمان معتبر شود.
+        var storedMinutes = row.getAttribute("data-cooking-minutes");
+        cookingInput.value = storedMinutes && Number(storedMinutes) > 0 ? storedMinutes : "";
+
         baseline = {
             name: normalizeForCompare(nameInput.value),
             price: normalizeForCompare(priceInput.value),
             stock: normalizeForCompare(stockInput.value),
-            description: normalizeForCompare(descInput.value)
+            description: normalizeForCompare(descInput.value),
+            cooking: normalizeForCompare(cookingInput.value)
         };
 
         clearErrors();
@@ -965,6 +1013,7 @@
                     name: nameInput.value.trim(),
                     price: parsePositiveInt(priceInput.value),
                     stock: parsePositiveInt(stockInput.value),
+                    cooking_minutes: parsePositiveInt(cookingInput.value),
                     description: descInput.value.trim()
                 }),
                 credentials: "same-origin"
@@ -975,6 +1024,7 @@
             payload.append("category_id", categorySelect.value);
             payload.append("price", String(parsePositiveInt(priceInput.value)));
             payload.append("stock", String(parsePositiveInt(stockInput.value)));
+            payload.append("cooking_minutes", String(parsePositiveInt(cookingInput.value)));
 
             var description = descInput.value.trim();
             if (description) payload.append("description", description);

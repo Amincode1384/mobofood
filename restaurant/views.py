@@ -95,6 +95,9 @@ def serialize_order(order):
         "cooking_started_at": order.cooking_started_at.isoformat() if order.cooking_started_at else None,
         "remaining_seconds": remaining_seconds,
         "customer_confirmed": order.customer_confirmed,
+        # ساعت سرور در همان لحظهٔ پاسخ؛ کلاینت با آن اختلاف ساعت خودش را
+        # می‌سنجد تا شمارش معکوس به ساعت سیستم کاربر وابسته نباشد.
+        "server_now": timezone.now().isoformat(),
         "created_at": order.created_at.isoformat(),
     }
 
@@ -426,6 +429,11 @@ ALLOWED_FOOD_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 FOOD_NAME_MAX_LENGTH = 100
 FOOD_DESCRIPTION_MAX_LENGTH = 1000
 
+# سقف منطقی «مدت‌زمان آماده‌سازی» یک غذا در منو (دقیقه).
+# ۲۴۰ دقیقه = ۴ ساعت؛ بالاترین زمان واقعی برای طولانی‌ترین غذای یک رستوران
+# (غذاهای آرام‌پز) است و از اشتباه تایپی مثل «۵۰۰۰» جلوگیری می‌کند.
+MAX_FOOD_COOKING_MINUTES = 240
+
 
 def _staff_api_required(view_func):
     """
@@ -531,13 +539,53 @@ def _validate_food_image(image):
     return None
 
 
+def _parse_cooking_minutes(value):
+    """
+    «مدت‌زمان آماده‌سازی (دقیقه)» را اعتبارسنجی و به عدد صحیح تبدیل می‌کند.
+
+    سیاست: فقط عدد صحیح مثبت و حداکثر MAX_FOOD_COOKING_MINUTES پذیرفته
+    می‌شود. مقدار خالی/صفر/منفی/اعشاری/متنی هیچ‌وقت به یک پیش‌فرض تبدیل
+    نمی‌شود؛ ذخیره متوقف و پیام خطای قابل‌فهم برگردانده می‌شود.
+
+    Returns:
+        tuple[int | None, str | None]
+    """
+    if isinstance(value, bool):
+        return None, "مدت‌زمان آماده‌سازی باید یک عدد صحیح مثبت باشد."
+
+    if isinstance(value, int):
+        minutes = value
+    elif isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return None, "مدت‌زمان آماده‌سازی (دقیقه) را وارد کنید."
+        try:
+            minutes = int(cleaned)
+        except (ValueError, TypeError):
+            return None, "مدت‌زمان آماده‌سازی باید یک عدد صحیح مثبت باشد."
+    else:
+        return None, "مدت‌زمان آماده‌سازی باید یک عدد صحیح مثبت باشد."
+
+    if minutes <= 0:
+        return None, "مدت‌زمان آماده‌سازی باید بیشتر از صفر دقیقه باشد."
+
+    if minutes > MAX_FOOD_COOKING_MINUTES:
+        return (
+            None,
+            f"مدت‌زمان آماده‌سازی نمی‌تواند بیشتر از {MAX_FOOD_COOKING_MINUTES} دقیقه باشد.",
+        )
+
+    return minutes, None
+
+
 @_staff_api_required
 def create_food(request):
     """
     ایجاد غذای جدید از پنل مدیریت منو.
 
     ورودی: multipart/form-data
-        name, price, stock, category_id, description (اختیاری), image (اختیاری)
+        name, price, stock, category_id, cooking_minutes,
+        description (اختیاری), image (اختیاری)
     """
     if request.method != "POST":
         return JsonResponse(
@@ -552,6 +600,7 @@ def create_food(request):
     description = (request.POST.get("description") or "").strip()
     price_raw = request.POST.get("price", "")
     stock_raw = request.POST.get("stock", "0")
+    cooking_raw = request.POST.get("cooking_minutes", "")
     category_id = request.POST.get("category_id")
     image = request.FILES.get("image")
 
@@ -607,6 +656,13 @@ def create_food(request):
             status=400
         )
 
+    cooking_minutes, cooking_error = _parse_cooking_minutes(cooking_raw)
+    if cooking_error:
+        return JsonResponse(
+            {"success": False, "error": cooking_error},
+            status=400
+        )
+
     try:
         category = Category.objects.get(id=category_id)
     except Category.DoesNotExist:
@@ -630,6 +686,7 @@ def create_food(request):
         description=description,
         price=price,
         stock=stock,
+        cooking_minutes=cooking_minutes,
         image=image
     )
 
@@ -645,6 +702,7 @@ def create_food(request):
                 "category_icon": food.category.icon,
                 "price": food.price,
                 "stock": food.stock,
+                "cooking_minutes": int(food.cooking_minutes),
                 "is_active": food.is_active,
                 "image": food.image.url if food.image else ""
             }
@@ -715,7 +773,10 @@ def update_food(request, id):
     ویرایش غذای موجود (بخشی — فقط کلیدهای ارسال‌شده تغییر می‌کنند).
 
     ورودی: application/json
-        name, price, description (و اختیاراً stock)
+        name, price, description, cooking_minutes (و اختیاراً stock)
+
+    ویرایش بخشی است: هر کلیدی که ارسال نشود مقدار فعلی خود را نگه می‌دارد،
+    پس تغییر سریع موجودی یا قیمت هیچ‌وقت زمان آماده‌سازی را پاک نمی‌کند.
     """
     if request.method != "PUT":
         return JsonResponse(
@@ -808,11 +869,20 @@ def update_food(request, id):
     if stock_error:
         return JsonResponse({"success": False, "error": stock_error}, status=400)
 
+    # ---- مدت‌زمان آماده‌سازی ----
+    update_fields = ["name", "description", "price", "stock"]
+    if "cooking_minutes" in data:
+        cooking_minutes, cooking_error = _parse_cooking_minutes(data.get("cooking_minutes"))
+        if cooking_error:
+            return JsonResponse({"success": False, "error": cooking_error}, status=400)
+        food.cooking_minutes = cooking_minutes
+        update_fields.append("cooking_minutes")
+
     food.name = name
     food.description = description
     food.price = price
     food.stock = stock
-    food.save(update_fields=["name", "description", "price", "stock"])
+    food.save(update_fields=update_fields)
 
     return JsonResponse(
         {
@@ -821,6 +891,7 @@ def update_food(request, id):
             "name": food.name,
             "price": food.price,
             "stock": food.stock,
+            "cooking_minutes": int(food.cooking_minutes),
             "is_active": food.is_active,
             "description": food.description,
             "category": food.category.name if food.category else "",
@@ -832,6 +903,7 @@ def update_food(request, id):
                 "description": food.description,
                 "price": food.price,
                 "stock": food.stock,
+                "cooking_minutes": int(food.cooking_minutes),
                 "is_active": food.is_active,
                 "category": food.category.name if food.category else "",
                 "category_id": food.category_id,
@@ -1299,7 +1371,8 @@ def create_order(request):
                 order=order,
                 name=food.name,
                 quantity=quantity,
-                price=food.price
+                price=food.price,
+                cooking_minutes=food.cooking_minutes
             )
 
             food.stock -= quantity
@@ -1537,12 +1610,25 @@ def accept_order(request, id):
     # شروع آماده‌سازی
     # -------------------------
 
+    # زمان کل آماده‌سازی = جمع (زمان پخت هر غذا × تعداد آن غذا)
+    total_cooking_minutes = sum(
+        int(i.cooking_minutes) * int(i.quantity) for i in order.items.all()
+    )
+
+    # اگر هیچ زمان پخت مشخصی روی اقلام سفارش ثبت نشده باشد،
+    # از پیش‌فرض (۵ دقیقه) استفاده نمی‌کنیم؛ تأیید نهایی با خطای قابل فهم رد می‌شود.
+    if total_cooking_minutes <= 0:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": "زمان آماده‌سازی برای این سفارش مشخص نیست. ابتدا زمان هر غذا را تعیین کنید."
+            },
+            status=400
+        )
+
     order.status = "cooking"
-
     order.cooking_started_at = timezone.now()
-
-        # پیش‌فرض تایمر آماده‌سازی/تحویل: ۵ دقیقه — با دکمه‌های +5/-5 قابل تنظیم است
-    order.eta_at = timezone.now() + timedelta(minutes=5)
+    order.eta_at = order.cooking_started_at + timedelta(minutes=total_cooking_minutes)
 
     order.save(
         update_fields=["status", "cooking_started_at", "eta_at"]
@@ -1555,6 +1641,7 @@ def accept_order(request, id):
             "success": True,
             "status": "cooking",
             "eta_at": order.eta_at.isoformat(),
+            "total_cooking_minutes": total_cooking_minutes,
             "message":
                 "سفارش تایید شد و وارد مرحله آماده‌سازی شد."
         }
@@ -2461,15 +2548,24 @@ def set_item_cooking_minutes(request, id, item_id):
         )
 
     try:
-        data = json.loads(request.body)
-        minutes = int(data.get("minutes", 0))
+        data = json.loads(request.body or b"{}")
     except (json.JSONDecodeError, ValueError, TypeError):
         return JsonResponse({"success": False, "error": "مقدار نامعتبر است."}, status=400)
 
-    item.cooking_minutes = max(minutes, 0)
+    if not isinstance(data, dict):
+        return JsonResponse({"success": False, "error": "مقدار نامعتبر است."}, status=400)
+
+    # همان سیاست منو: فقط عدد صحیح مثبت؛ صفر/منفی/متنی ذخیره نمی‌شود.
+    minutes, minutes_error = _parse_cooking_minutes(data.get("minutes"))
+    if minutes_error:
+        return JsonResponse({"success": False, "error": minutes_error}, status=400)
+
+    item.cooking_minutes = minutes
     item.save(update_fields=["cooking_minutes"])
 
-    total_minutes = sum(int(i.cooking_minutes) for i in order.items.all())
+    total_minutes = sum(
+        int(i.cooking_minutes) * int(i.quantity) for i in order.items.all()
+    )
     if total_minutes > 0 and order.cooking_started_at:
         order.eta_at = order.cooking_started_at + timedelta(minutes=total_minutes)
         order.save(update_fields=["eta_at"])
@@ -2572,9 +2668,14 @@ def resolve_order_issue(request, id):
 
     if action == "retry":
         order.status = "cooking"
-        order.eta_at = timezone.now() + timedelta(minutes=5)
+        order.cooking_started_at = timezone.now()
+        total_cooking_minutes = sum(
+            int(i.cooking_minutes) * int(i.quantity) for i in order.items.all()
+        )
+        if total_cooking_minutes > 0:
+            order.eta_at = order.cooking_started_at + timedelta(minutes=total_cooking_minutes)
         order.customer_confirmed = None
-        order.save(update_fields=["status", "eta_at", "customer_confirmed"])
+        order.save(update_fields=["status", "cooking_started_at", "eta_at", "customer_confirmed"])
         broadcast_order_event("order_updated", serialize_order(order))
     elif action == "done":
         order.status = "done"

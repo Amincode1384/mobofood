@@ -61,6 +61,7 @@ class MenuManagementTestBase(TestCase):
             "category_id": str(self.category.id),
             "price": "185000",
             "stock": "4",
+            "cooking_minutes": "12",
             "description": "پنیر موزارلا و پپرونی تازه",
         }
         payload.update(overrides)

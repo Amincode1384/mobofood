@@ -13,7 +13,7 @@ import uuid
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.test import Client, TestCase
-from .models import Category, Food, Order
+from .models import Category, Food, Order, OrderItem
 from .order_security import TOKEN_HEADER
 
 
@@ -33,9 +33,18 @@ class KitchenSecurityBase(TestCase):
 
         self.category = Category.objects.create(name="غذای امنیتی", icon="🍽")
         self.food = Food.objects.create(
-            category=self.category, name="کباب", price=100000, stock=100
+            category=self.category,
+            name="کباب",
+            price=100000,
+            stock=100,
+            cooking_minutes=5,
         )
         self.order = Order.objects.create(table="9", total=100000, status="new")
+        # تأیید سفارش بدون زمان آماده‌سازی رد می‌شود (بدون پیش‌فرض ۵ دقیقه)،
+        # پس فیکسچر باید آیتم با زمان معتبر داشته باشد.
+        OrderItem.objects.create(
+            order=self.order, name="کباب", quantity=1, price=100000, cooking_minutes=5
+        )
 
         self.staff_client = Client(enforce_csrf_checks=False)
         self.staff_client.force_login(self.staff)

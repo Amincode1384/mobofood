@@ -26,6 +26,14 @@ let wsAttempts = 0;
 let pollingFallback = null;
 const MAX_WS_ATTEMPTS_BEFORE_FALLBACK = 5;
 
+// اختلاف ساعت مرورگر با سرور (میلی‌ثانیه). هر پاسخ سرور آن را تازه می‌کند تا
+// شمارش معکوس به ساعت سیستم کاربر وابسته نباشد و همهٔ اپراتورها زمان یکسان ببینند.
+let serverClockOffsetMs = 0;
+
+function serverNowMs() {
+    return Date.now() + serverClockOffsetMs;
+}
+
 // ===============================
 // Toasts
 // ===============================
@@ -102,7 +110,7 @@ function connectWS() {
 function scheduleReconnect() {
     wsAttempts++;
     if (wsAttempts > MAX_WS_ATTEMPTS_BEFORE_FALLBACK) {
-        startPollingFallback();
+        startPollingFallback(true);
         // keep trying WS quietly in the background so we can drop the
         // fallback the moment it's available again
         setTimeout(connectWS, 15000);
@@ -112,9 +120,14 @@ function scheduleReconnect() {
     setTimeout(connectWS, delay);
 }
 
-function startPollingFallback() {
+// دریافت دوره‌ای از REST. از همان لحظهٔ بارگذاری صفحه شروع می‌شود تا
+// داشبورد حتی وقتی WebSocket در دسترس نیست (مثلاً سرور WSGI) بلافاصله
+// داده نشان بدهد؛ به‌محض باز شدن سوکت، این حلقه متوقف می‌شود.
+function startPollingFallback(showNotice) {
     if (pollingFallback) return;
-    showToast("اتصال زنده برقرار نشد — حالت بروزرسانی دوره‌ای فعال شد.", "error");
+    if (showNotice) {
+        showToast("اتصال زنده برقرار نشد — حالت بروزرسانی دوره‌ای فعال شد.", "error");
+    }
     pollingFallback = setInterval(() => { loadOrdersViaRest(); loadMissionsViaRest(); }, 4000);
     loadOrdersViaRest();
     loadMissionsViaRest();
@@ -261,6 +274,12 @@ function missionStatusClass(status) {
 }
 
 function upsertOrder(order) {
+    // لنگر کردن شمارش معکوس به ساعت سرور (نه ساعت این مرورگر).
+    if (order.server_now) {
+        const serverMs = Date.parse(order.server_now);
+        if (!Number.isNaN(serverMs)) serverClockOffsetMs = serverMs - Date.now();
+    }
+
     const prev = orders.get(order.id);
     orders.set(order.id, order);
 
@@ -325,20 +344,20 @@ function itemsHtml(order) {
 }
 
 // Per-food cooking timer rows for the "cooking" column: each ordered food
-// gets its own countdown (cooking_started_at + cooking_minutes) and ±5 adjust.
+// gets its own countdown based on its own cooking_minutes.
 function cookingItemsHtml(order) {
     const items = order.items || [];
     if (!items.length) return itemsHtml(order);
-    const startedMs = order.cooking_started_at ? new Date(order.cooking_started_at).getTime() : Date.now();
+    const startedMs = order.cooking_started_at ? new Date(order.cooking_started_at).getTime() : serverNowMs();
     const rows = items.map(i => {
         const minutes = Number(i.cooking_minutes) || 0;
         const etaMs = startedMs + minutes * 60000;
-        const remaining = Math.max(0, Math.floor((etaMs - Date.now()) / 1000));
+        const remaining = Math.max(0, Math.floor((etaMs - serverNowMs()) / 1000));
         return `
             <div class="oc-item-timer">
                 <span class="oc-item-name">${i.name} <span>× ${i.quantity}</span></span>
                 <span class="timer-digits mono" data-item-eta="${etaMs}">${formatMMSS(remaining)}</span>
-                <input class="timer-min-input" type="number" min="0" step="1" value="${minutes}" onchange="setItemCookingMinutes(${order.id}, ${i.id}, this.value)" />
+                <input class="timer-min-input" type="number" min="1" step="1" value="${minutes}" onchange="setItemCookingMinutes(${order.id}, ${i.id}, this.value)" />
             </div>
         `;
     }).join("<br>");
@@ -386,17 +405,11 @@ function fillCardContent(card, order) {
     }
 
     if (order.status === "cooking") {
-        const remaining = order.remaining_seconds != null ? order.remaining_seconds : 0;
         card.innerHTML = `
             <div class="oc-head"><span class="oc-id">سفارش #${order.id}</span><span class="oc-badge cooking">در حال آماده‌سازی</span></div>
             <div class="oc-table"><i class="bi bi-grid-3x3-gap-fill"></i>میز ${order.table}</div>
             ${nameLine}
             <div class="oc-items">${cookingItemsHtml(order)}</div>
-            <div class="timer-wrap">
-                <button class="timer-btn" onclick="adjustTimer(${order.id}, -5)">−5</button>
-                <span class="timer-digits mono" id="timer-${order.id}" data-eta="${order.eta_at || ""}">${formatMMSS(remaining)}</span>
-                <button class="timer-btn" onclick="adjustTimer(${order.id}, 5)">+5</button>
-            </div>
             <div class="oc-actions">
                 <button class="btn-huge btn-dispatch" onclick="markOrderReady(${order.id})"><i class="bi bi-check2-circle"></i> آماده شد</button>
             </div>
@@ -552,7 +565,7 @@ function tickTimers() {
     document.querySelectorAll('.timer-digits[data-eta], .timer-digits[data-item-eta]').forEach(el => {
         const eta = el.dataset.eta || el.dataset.itemEta;
         if (!eta) return;
-        const remaining = Math.max(0, Math.floor((new Date(eta).getTime() - Date.now()) / 1000));
+        const remaining = Math.max(0, Math.floor((new Date(eta).getTime() - serverNowMs()) / 1000));
         el.textContent = formatMMSS(remaining);
         el.classList.toggle("urgent", remaining <= 30);
     });
@@ -589,7 +602,6 @@ function rejectOrder(id) {
     if (!confirm("رد کردن این سفارش قطعیه؟")) return;
     postAction(`/api/orders/${id}/reject/`);
 }
-function adjustTimer(id, deltaMinutes) { postAction(`/api/orders/${id}/timer/`, { delta_minutes: deltaMinutes }); }
 function setItemCookingMinutes(orderId, itemId, minutes) { postAction(`/api/orders/${orderId}/items/${itemId}/cooking_minutes/`, { minutes: Number(minutes) }); }
 
 // غذا آماده شد (تحویل نشده) → ستون «آماده / در حال ارسال»
@@ -605,5 +617,8 @@ function resolveIssue(id, action) { postAction(`/api/orders/${id}/resolve/`, { a
 document.addEventListener("DOMContentLoaded", function () {
     updateClock();
     setInterval(updateClock, 1000);
+    // اول داده را از REST بگیر تا برد هیچ‌وقت خالی نماند؛ سوکت فقط
+    // بروزرسانی‌ها را سریع‌تر می‌رساند.
+    startPollingFallback(false);
     connectWS();
 });

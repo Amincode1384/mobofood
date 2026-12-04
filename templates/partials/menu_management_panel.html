@@ -48,6 +48,14 @@
                 </div>
 
                 <div class="mm-field">
+                    <label for="mmCookingMinutes">مدت‌زمان آماده‌سازی (دقیقه) <span class="mm-req">*</span></label>
+                    <input id="mmCookingMinutes" name="cooking_minutes" type="text" inputmode="numeric"
+                           dir="ltr" required placeholder="12">
+                    <p class="mm-hint">زمان پخت یک واحد؛ زمان کل سفارش = جمع (زمان هر غذا × تعداد آن).</p>
+                    <p class="mm-error" data-for="cooking_minutes"></p>
+                </div>
+
+                <div class="mm-field">
                     <label for="mmDesc">توضیحات <span class="mm-opt">(اختیاری)</span></label>
                     <textarea id="mmDesc" name="description" rows="3" maxlength="1000"
                               placeholder="مواد اولیه، حجم، نکته‌های سفارش"></textarea>
@@ -158,6 +166,7 @@
                             data-price="{{ food.price }}"
                             data-stock="{{ food.stock }}"
                             data-active="{% if food.is_active %}1{% else %}0{% endif %}"
+                            data-cooking-minutes="{{ food.cooking_minutes }}"
                             data-description="{{ food.description }}">
                             <div class="mm-thumb">
                                 {% if food.image %}
@@ -169,6 +178,7 @@
                             <div class="mm-info">
                                 <strong>{{ food.name }}</strong>
                                 {% if food.description %}<small>{{ food.description|truncatechars:70 }}</small>{% endif %}
+                                <small class="mm-min-tag">{% if food.cooking_minutes %}⏱ {{ food.cooking_minutes }} دقیقه آماده‌سازی{% else %}⏱ زمان آماده‌سازی تعیین نشده{% endif %}</small>
                             </div>
                             <div class="mm-price">{{ food.price }} تومان</div>
                             <span class="mm-badge {% if food.stock %}in{% else %}out{% endif %}" data-badge>

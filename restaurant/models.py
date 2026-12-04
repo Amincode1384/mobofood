@@ -91,6 +91,12 @@ class Food(models.Model):
     is_active = models.BooleanField(default=True, db_index=True)
     image = models.ImageField(upload_to="foods/", blank=True, null=True)
 
+    # زمان پخت (دقیقه) برای هر غذا — مبنای محاسبات تایمر «زمان‌سنج»
+    # کل سفارش = Σ (زمان پخت هر غذا × تعداد آن غذا).
+    # این مقدار در سطح منو نگهداری می‌شود و در زمان ثبت سفارش،
+    # به‌صورت Snapshot در OrderItem ذخیره می‌شود.
+    cooking_minutes = models.PositiveSmallIntegerField(default=0)
+
     def __str__(self):
         return self.name
 

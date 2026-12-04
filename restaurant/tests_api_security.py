@@ -171,6 +171,7 @@ class StaffAccessTests(ApiSecurityBase):
                 "name": "غذا تست",
                 "price": "50000",
                 "stock": "5",
+                "cooking_minutes": "8",
                 "category_id": str(self.category.id),
             },
         )
