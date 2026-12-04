@@ -208,13 +208,16 @@ class BoardCookingTimerTests(BoardBase):
         response = self._accept(order)
         self.assertEqual(response.json()["total_cooking_minutes"], 10)
 
+        # سفارش قبلی (املت ۱۰ دقیقه) هنوز در حال آماده‌سازی است، پس
+        # زمان این سفارش به ۲۴ + ۱۰ = ۳۴ دقیقه تبدیل می‌شود.
         order = self._make_order([("کباب", 12, 2, 500000)])
         response = self._accept(order)
-        self.assertEqual(response.json()["total_cooking_minutes"], 24)
+        self.assertEqual(response.json()["total_cooking_minutes"], 34)
 
+        # صف شامل هر دو سفارش قبلی (۱۰ + ۲۴) است.
         order = self._make_order([("املت", 5, 2, 100000), ("کباب", 12, 1, 250000)])
         response = self._accept(order)
-        self.assertEqual(response.json()["total_cooking_minutes"], 22)
+        self.assertEqual(response.json()["total_cooking_minutes"], 56)
 
     def test_many_foods_cooking_times_are_summed(self):
         order = self._make_order([

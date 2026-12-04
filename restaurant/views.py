@@ -1616,13 +1616,13 @@ def accept_order(request, id):
     # -------------------------
 
     # زمان کل آماده‌سازی = جمع (زمان پخت هر غذا × تعداد آن غذا)
-    total_cooking_minutes = sum(
+    own_cooking_minutes = sum(
         int(i.cooking_minutes) * int(i.quantity) for i in order.items.all()
     )
 
     # اگر هیچ زمان پخت مشخصی روی اقلام سفارش ثبت نشده باشد،
     # از پیش‌فرض (۵ دقیقه) استفاده نمی‌کنیم؛ تأیید نهایی با خطای قابل فهم رد می‌شود.
-    if total_cooking_minutes <= 0:
+    if own_cooking_minutes <= 0:
         return JsonResponse(
             {
                 "success": False,
@@ -1630,6 +1630,21 @@ def accept_order(request, id):
             },
             status=400
         )
+
+    # صف آماده‌سازی: اگر سفارش‌هایی هم‌اکنون در حال آماده‌سازی‌اند،
+    # زمان آماده‌سازی آن‌ها به زمان این سفارش اضافه می‌شود تا سفارش‌ها
+    # پشت سر هم (نه هم‌زمان) آماده شوند. مثلاً اگر میز ۱ ده دقیقه و
+    # میز ۸ پنج دقیقه زمان داشته باشد، میز ۸ پانزده دقیقه نمایش داده می‌شود.
+    queue_minutes = 0
+    for other in Order.objects.filter(status="cooking"):
+        other_duration = sum(
+            int(i.cooking_minutes) * int(i.quantity)
+            for i in other.items.all()
+        )
+        if other_duration > 0:
+            queue_minutes += other_duration
+
+    total_cooking_minutes = own_cooking_minutes + queue_minutes
 
     order.status = "cooking"
     order.cooking_started_at = timezone.now()
