@@ -76,11 +76,9 @@ window.onload = function () {
     const savedCart = sessionStorage.getItem("cart");
     if (savedCart) cart = JSON.parse(savedCart);
 
-    const savedSeat = sessionStorage.getItem("selectedSeat");
-    if (savedSeat) {
-        selectedSeat = JSON.parse(savedSeat);
-        applySeatSelectionUI();
-    }
+    // هر بار رفرش: میز باید دوباره انتخاب شود (نه از sessionStorage بازیابی شود).
+    selectedSeat = null;
+    try { sessionStorage.removeItem("selectedSeat"); } catch (e) { /* ignore */ }
 
     renderCart();
     setupCartDrawer();
@@ -403,8 +401,7 @@ function getCurrentUserName() {
 }
 
 // Step 2 of onboarding — force a seat choice before the menu is usable.
-// Only triggers once per browser tab session (selectedSeat is remembered
-// in sessionStorage), so reloading mid-visit doesn't re-prompt.
+// هر بار ورود/رفرش: پس از وارد کردن اسم، انتخاب میز دوباره نمایش داده می‌شود.
 function maybeOpenSeatGate() {
     if (selectedSeat) return;
     openSeatModal();
