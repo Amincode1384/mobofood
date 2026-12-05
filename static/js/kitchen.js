@@ -191,7 +191,19 @@ function handleServerEvent(data) {
     if (data.event === "new_order") {
         upsertOrder(data.order);
         beep();
-        showToast(`سفارش جدید — میز ${data.order.table}`, "success");
+        const order = data.order || {};
+        const customerName = (order.customer_name && String(order.customer_name).trim())
+            ? String(order.customer_name).trim()
+            : "مشتری";
+        const foodNames = (order.items || [])
+            .map(i => i && i.name ? i.name + (Number(i.quantity) > 1 ? ` ×${i.quantity}` : "") : "")
+            .filter(Boolean)
+            .join("، ");
+        const foods = foodNames || "غذا";
+        showToast(
+            `مشتری عزیر به نام ${customerName} غذا ${foods} برای میز ${order.table} سفارش داده‌اند`,
+            "success"
+        );
         return;
     }
 
