@@ -45,6 +45,21 @@ let currentSearch = "";
 let selectedSeat = null;   // { tableIndex, chairIds: [...], tableLabel }
 let foodsLoaded = false;
 
+// شناسهٔ پایدار مرورگر برای رزرو صندلی (در localStorage می‌ماند تا
+// رفرش/خروج و ورود دوباره رزرو را حفظ کند).
+function getClientId() {
+    try {
+        let id = localStorage.getItem("lumenClientId");
+        if (!id) {
+            id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + "-" + Math.random().toString(16).slice(2));
+            localStorage.setItem("lumenClientId", id);
+        }
+        return id;
+    } catch (e) {
+        return "client-" + Date.now();
+    }
+}
+
 let isSubmittingOrder = false;  // جلوگیری از ارسال چندبارهٔ سفارش
 
 
@@ -941,7 +956,8 @@ async function submitOrder() {
         seats: selectedSeat.chairIds,
         name: currentUser ? currentUser.name : undefined,
         phone: safePhone || undefined,
-        foods: cart
+        foods: cart,
+        client_id: getClientId()
     };
 
     // کلید Idempotency: تا وقتی خودِ عملیات (میز/صندلی/اقلام) عوض نشده،
@@ -1428,7 +1444,36 @@ function closeSeatModal() {
     }
 }
 
-function confirmSeatSelection() {
+async function reserveSeats(tableNumber, chairIds) {
+    try {
+        const response = await fetch("/api/seats/reserve/", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrftoken,
+                "X-Client-Id": getClientId()
+            },
+            body: JSON.stringify({
+                client_id: getClientId(),
+                table: tableNumber,
+                seats: chairIds,
+                minutes: 5
+            })
+        });
+        const data = await response.json().catch(function () { return {}; });
+        if (!response.ok || !data.success) {
+            showToast((data && data.error) ? data.error : "رزرو میز انجام نشد.", true);
+            return false;
+        }
+        return true;
+    } catch (e) {
+        console.error("Reserve seats error:", e);
+        showToast("خطا در رزرو میز", true);
+        return false;
+    }
+}
+
+async function confirmSeatSelection() {
     if (pendingChairIds.length === 0 || pendingTableNumber === null) return;
 
     // حالت تغییر میز: همین سفارش فعال به میز تازه منتقل می‌شود.
@@ -1436,6 +1481,10 @@ function confirmSeatSelection() {
         submitSeatChange(pendingTableNumber, pendingChairIds.slice());
         return;
     }
+
+    // رزرو میز برای ۵ دقیقه (در صورت ثبت سفارش به ۱۰ دقیقه افزایش می‌یابد)
+    const reserved = await reserveSeats(pendingTableNumber, pendingChairIds.slice());
+    if (!reserved) return;
 
     selectedSeat = {
         tableIndex: pendingTableNumber,

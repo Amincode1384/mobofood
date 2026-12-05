@@ -69,4 +69,5 @@ urlpatterns = [
 
     # Real seat occupancy
     path("api/seats/status/", views.get_seats_status, name="get_seats_status"),
+    path("api/seats/reserve/", views.reserve_seats, name="reserve_seats"),
 ]

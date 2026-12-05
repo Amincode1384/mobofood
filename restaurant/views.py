@@ -24,6 +24,7 @@ from .models import (
     Order,
     OrderIdempotencyKey,
     OrderItem,
+    SeatReservation,
     _validate_destination_table,
     can_replace_mission_for_order,
 )
@@ -1167,6 +1168,9 @@ def create_order(request):
         customer_name = (data.get("name") or "").strip()
         customer_phone = (data.get("phone") or "").strip()
 
+        # شناسهٔ پایدار مرورگر مشتری (برای رزرو صندلی و انتقال زمان)
+        client_id = (data.get("client_id") or request.headers.get("X-Client-Id") or "").strip()
+
         # صندلی‌های انتخاب‌شده روی همین میز (مثل ["T3-top","T3-right"])
         seats = data.get("seats") or []
         if not isinstance(seats, list):
@@ -1249,9 +1253,15 @@ def create_order(request):
         already_taken = set()
         for active in active_orders:
             if active.seats:
-                already_taken.update(s.strip() for s in active.seats.split(","))
+                for raw in active.seats.split(","):
+                    key = _normalize_seat_key(raw) or raw.strip()
+                    if key:
+                        already_taken.add(key)
 
-        conflicting = [s for s in seats if s in already_taken]
+        # رزروهای موقت دیگران (به‌جز همین client) هم اشغال محسوب می‌شوند
+        already_taken.update(_reservation_occupied_seats(exclude_client_id=client_id))
+
+        conflicting = [s for s in seats if (_normalize_seat_key(s) or str(s).strip()) in already_taken]
         if conflicting:
             return JsonResponse(
                 {
@@ -1437,6 +1447,17 @@ def create_order(request):
         idempotency_record.order = order
         idempotency_record.save(update_fields=["order"])
 
+        # رزرو صندلی: در صورت ثبت سفارش، مدت رزرو به ۱۰ دقیقه افزایش می‌یابد.
+        if client_id:
+            now = timezone.now()
+            SeatReservation.objects.filter(client_id=client_id).delete()
+            SeatReservation.objects.create(
+                client_id=client_id,
+                seats=",".join(seats),
+                expires_at=now + timedelta(minutes=10),
+                order=order,
+            )
+
         # -------------------------
         # شروع خودکار آماده‌سازی
         # -------------------------
@@ -1573,6 +1594,31 @@ def check_customer_phone(request):
 # (سفارش‌هایی که هنوز تحویل داده نشده یا رد نشده‌اند)
 # =========================================================
 
+def _cleanup_expired_reservations():
+    """رزروهای منقضی‌شده را پاک می‌کند (best-effort)."""
+    try:
+        SeatReservation.objects.filter(expires_at__lte=timezone.now()).delete()
+    except Exception:
+        pass
+
+
+def _reservation_occupied_seats(exclude_client_id=None, exclude_order_id=None):
+    """صندلی‌های رزروشده و هنوز منقضی‌نشده."""
+    _cleanup_expired_reservations()
+    qs = SeatReservation.objects.filter(expires_at__gt=timezone.now())
+    if exclude_client_id:
+        qs = qs.exclude(client_id=exclude_client_id)
+    if exclude_order_id:
+        qs = qs.exclude(order_id=exclude_order_id)
+    occupied = set()
+    for reservation in qs:
+        for raw in (reservation.seats or "").split(","):
+            key = _normalize_seat_key(raw) or raw.strip()
+            if key:
+                occupied.add(key)
+    return occupied
+
+
 def get_seats_status(request):
 
     active_orders = Order.objects.exclude(
@@ -1587,11 +1633,117 @@ def get_seats_status(request):
             if seat_key:
                 occupied.add(seat_key)
 
+    # رزروهای موقت (۵/۱۰ دقیقه) هم صندلی را اشغال می‌کنند
+    occupied.update(_reservation_occupied_seats())
+
     return JsonResponse(
         {
             "occupied": sorted(occupied)
         }
     )
+
+
+@csrf_exempt
+@_serialize_sqlite_writes
+@transaction.atomic
+def reserve_seats(request):
+    """رزرو موقت صندلی‌ها برای یک مشتری (بدون سفارش).
+
+    Body:
+        client_id: شناسهٔ پایدار مرورگر (الزامی)
+        seats: لیست کلیدهای صندلی (الزامی)
+        table: شمارهٔ میز (اختیاری، برای اعتبارسنجی)
+        minutes: مدت رزرو (پیش‌فرض ۵)
+    """
+    if request.method != "POST":
+        return JsonResponse({"success": False, "error": "POST only"}, status=405)
+
+    try:
+        data = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"success": False, "error": "درخواست نامعتبر است."}, status=400)
+
+    client_id = (data.get("client_id") or request.headers.get("X-Client-Id") or "").strip()
+    if not client_id:
+        return JsonResponse({"success": False, "error": "client_id الزامی است."}, status=400)
+
+    seats_raw = data.get("seats") or []
+    if not isinstance(seats_raw, list) or not seats_raw:
+        return JsonResponse({"success": False, "error": "حداقل یک صندلی باید انتخاب شود."}, status=400)
+
+    # اعتبارسنجی table اختیاری
+    table = data.get("table")
+    if table is not None:
+        try:
+            table = validate_table_number(table)
+        except ValidationError as e:
+            return JsonResponse({"success": False, "error": str(e.message), "code": e.code}, status=400)
+
+    cleaned = []
+    for raw in seats_raw:
+        key = _normalize_seat_key(raw)
+        if key is None:
+            return JsonResponse({"success": False, "error": "صندلی انتخاب‌شده نامعتبر است.", "code": "seat_invalid"}, status=400)
+        if table is not None and int(key.split("-")[0]) != table:
+            return JsonResponse({"success": False, "error": "همهٔ صندلی‌ها باید روی میز انتخاب‌شده باشند.", "code": "seat_table_mismatch"}, status=400)
+        if key not in cleaned:
+            cleaned.append(key)
+
+    minutes = data.get("minutes", 5)
+    try:
+        minutes = int(minutes)
+    except (TypeError, ValueError):
+        minutes = 5
+    if minutes not in (5, 10):
+        minutes = 5
+
+    _cleanup_expired_reservations()
+
+    # اشغال توسط سفارش‌های فعال دیگر
+    taken = set()
+    others = Order.objects.exclude(status__in=[order_status.STATUS_DONE, order_status.STATUS_REJECTED])
+    for other in others:
+        if other.seats:
+            for raw in other.seats.split(","):
+                key = _normalize_seat_key(raw) or raw.strip()
+                if key:
+                    taken.add(key)
+    # اشغال توسط رزروهای دیگر (به‌جز همین client)
+    taken.update(_reservation_occupied_seats(exclude_client_id=client_id))
+
+    conflicting = [key for key in cleaned if key in taken]
+    if conflicting:
+        return JsonResponse(
+            {
+                "success": False,
+                "code": "seat_taken",
+                "error": "متأسفانه یکی از صندلی‌های انتخابی همین الان رزرو شده است.",
+            },
+            status=409,
+        )
+
+    now = timezone.now()
+    existing = SeatReservation.objects.filter(client_id=client_id).order_by("-expires_at").first()
+    # انتقال زمان باقی‌مانده: اگر رزرو قبلی هنوز معتبر است، همان expires_at حفظ می‌شود
+    if existing and existing.expires_at > now:
+        expires_at = existing.expires_at
+    else:
+        expires_at = now + timedelta(minutes=minutes)
+
+    # رزرو قبلی همین client حذف و رزرو جدید ساخته می‌شود (انتقال میز)
+    SeatReservation.objects.filter(client_id=client_id).delete()
+    SeatReservation.objects.create(
+        client_id=client_id,
+        seats=",".join(cleaned),
+        expires_at=expires_at,
+    )
+
+    return _no_store(JsonResponse({
+        "success": True,
+        "seats": cleaned,
+        "expires_at": expires_at.isoformat(),
+        "remaining_seconds": max(0, int((expires_at - now).total_seconds())),
+    }))
 
 
 # =========================================================
@@ -2873,6 +3025,7 @@ def change_order_seat(request, id):
         )
 
     taken = _seats_taken_by_other_orders(order.id)
+    taken.update(_reservation_occupied_seats(exclude_order_id=order.id))
     conflicting = [key for key in seat_keys if key in taken]
     if conflicting:
         return JsonResponse(
@@ -2890,6 +3043,12 @@ def change_order_seat(request, id):
     order.table = str(table)
     order.seats = ",".join(seat_keys)
     order.save(update_fields=["table", "seats"])
+
+    # انتقال زمان باقی‌ماندهٔ رزرو به میز جدید (بدون تغییر expires_at)
+    reservation = SeatReservation.objects.filter(order=order).order_by("-expires_at").first()
+    if reservation is not None:
+        reservation.seats = ",".join(seat_keys)
+        reservation.save(update_fields=["seats", "updated_at"])
 
     # مأموریت ربات هنوز اجرا نشده است (وگرنه سفارش sent بود)؛ مقصدش را
     # هم به میز جدید تغییر می‌دهیم تا فرمان حرکت به میز قدیمی نرود.

@@ -170,6 +170,37 @@ class Order(models.Model):
         return f"Order #{self.id}"
 
 
+class SeatReservation(models.Model):
+    """رزرو موقت صندلی/میز توسط مشتری (بدون حساب کاربری).
+
+    - ``client_id`` شناسهٔ پایدار مرورگر مشتری است (در localStorage نگه
+      داشته می‌شود) تا رفرش/خروج و ورود دوباره رزرو را حفظ کند.
+    - ``expires_at`` زمان انقضای رزرو است (۵ دقیقهٔ پیش‌فرض، ۱۰ دقیقه
+      پس از ثبت سفارش).
+    - ``order`` در صورت ثبت سفارش به آن وصل می‌شود تا انتقال میز، زمان
+      باقی‌مانده را هم منتقل کند.
+    """
+
+    client_id = models.CharField(max_length=64, db_index=True)
+    seats = models.CharField(max_length=200, default="")
+    expires_at = models.DateTimeField(db_index=True)
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.SET_NULL,
+        related_name="seat_reservations",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-expires_at"]
+
+    def __str__(self):
+        return f"SeatReservation {self.client_id} -> {self.seats} until {self.expires_at}"
+
+
 class OrderIdempotencyKey(models.Model):
     """
     کلید یکتای هر عملیات منطقی ثبت سفارش.
