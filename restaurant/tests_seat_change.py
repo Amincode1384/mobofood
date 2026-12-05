@@ -269,14 +269,20 @@ class SeatChangeTests(TestCase):
         order_id, token = self.place_order(table=3, seats=["3-top"])
         self.place_order(table=2, seats=["2-top"])
 
+        # صندلی مستقیماً گرفته‌شده رد می‌شود
         response = self.change_seat(order_id, token, 2, ["2-top"])
         self.assertEqual(response.status_code, 409, response.content)
         self.assertEqual(response.json()["code"], "seat_taken")
 
-        # صندلی آزاد همان میز پذیرفته می‌شود
+        # هر صندلی دیگر همان میز هم (کل میز مشغول است) رد می‌شود
         response = self.change_seat(order_id, token, 2, ["2-left"])
+        self.assertEqual(response.status_code, 409, response.content)
+        self.assertEqual(response.json()["code"], "seat_taken")
+
+        # صندلی روی میز آزاد پذیرفته می‌شود
+        response = self.change_seat(order_id, token, 4, ["4-top"])
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(Order.objects.get(id=order_id).seats, "2-left")
+        self.assertEqual(Order.objects.get(id=order_id).seats, "4-top")
 
     def test_own_seats_are_not_a_conflict(self):
         order_id, token = self.place_order(table=3, seats=["3-top"])
@@ -302,6 +308,32 @@ class SeatChangeTests(TestCase):
     # ---------------------------------------------------------------
     # ۵. امنیت
     # ---------------------------------------------------------------
+    def test_reserve_seats_blocks_whole_table(self):
+        # رزرو یک صندلی از میز ۱ باید کل میز ۱ را تا انقضا مشغول کند
+        resp = Client().post(
+            "/api/seats/reserve/",
+            data=json.dumps({"client_id": "client-a", "seats": ["1-top"], "table": 1}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+        # هر صندلی دیگر همان میز توسط مشتری دیگر رد می‌شود
+        resp2 = Client().post(
+            "/api/seats/reserve/",
+            data=json.dumps({"client_id": "client-b", "seats": ["1-left"], "table": 1}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp2.status_code, 409, resp2.content)
+        self.assertEqual(resp2.json()["code"], "seat_taken")
+
+        # میز دیگر همچنان آزاد است
+        resp3 = Client().post(
+            "/api/seats/reserve/",
+            data=json.dumps({"client_id": "client-b", "seats": ["2-top"], "table": 2}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp3.status_code, 200, resp3.content)
+
     def test_change_requires_tracking_token(self):
         order_id, _token = self.place_order(table=3, seats=["3-top"])
 

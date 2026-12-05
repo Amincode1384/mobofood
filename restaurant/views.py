@@ -1256,7 +1256,19 @@ def create_order(request):
         ).filter(created_at__gte=busy_cutoff)
         already_taken = set()
         for active in active_orders:
-            if active.seats:
+            try:
+                t = int(str(active.table).strip())
+            except (ValueError, TypeError):
+                t = None
+                if active.seats:
+                    try:
+                        t = int(active.seats.split(",")[0].strip().split("-")[0])
+                    except (ValueError, TypeError):
+                        t = None
+            if t is not None:
+                for d in SEAT_DIRECTIONS:
+                    already_taken.add(f"{t}-{d}")
+            elif active.seats:
                 for raw in active.seats.split(","):
                     key = _normalize_seat_key(raw) or raw.strip()
                     if key:
@@ -1639,10 +1651,23 @@ def get_seats_status(request):
     occupied = set()
 
     for order in active_orders:
-        for seat_key in order.seats.split(","):
-            seat_key = seat_key.strip()
-            if seat_key:
-                occupied.add(seat_key)
+        try:
+            t = int(str(order.table).strip())
+        except (ValueError, TypeError):
+            t = None
+            if order.seats:
+                try:
+                    t = int(order.seats.split(",")[0].strip().split("-")[0])
+                except (ValueError, TypeError):
+                    t = None
+        if t is not None:
+            for d in SEAT_DIRECTIONS:
+                occupied.add(f"{t}-{d}")
+        else:
+            for seat_key in order.seats.split(","):
+                seat_key = seat_key.strip()
+                if seat_key:
+                    occupied.add(seat_key)
 
     # رزروهای موقت (۵/۱۰ دقیقه) هم صندلی را اشغال می‌کنند
     occupied.update(_reservation_occupied_seats())
@@ -1710,11 +1735,27 @@ def reserve_seats(request):
 
     _cleanup_expired_reservations()
 
-    # اشغال توسط سفارش‌های فعال دیگر
+    # اشغال توسط سفارش‌های فعال دیگر (کل میز تا ~۱۰ دقیقه بعد از سفارش)
     taken = set()
-    others = Order.objects.exclude(status__in=[order_status.STATUS_DONE, order_status.STATUS_REJECTED])
+    busy_cutoff = timezone.now() - timedelta(minutes=10)
+    others = Order.objects.exclude(
+        status__in=[order_status.STATUS_DONE, order_status.STATUS_REJECTED]
+    ).filter(created_at__gte=busy_cutoff)
     for other in others:
-        if other.seats:
+        try:
+            t = int(str(other.table).strip())
+        except (ValueError, TypeError):
+            t = None
+            if other.seats:
+                first = other.seats.split(",")[0].strip()
+                try:
+                    t = int(first.split("-")[0])
+                except (ValueError, TypeError):
+                    t = None
+        if t is not None:
+            for d in SEAT_DIRECTIONS:
+                taken.add(f"{t}-{d}")
+        elif other.seats:
             for raw in other.seats.split(","):
                 key = _normalize_seat_key(raw) or raw.strip()
                 if key:
@@ -1742,10 +1783,19 @@ def reserve_seats(request):
         expires_at = now + timedelta(minutes=minutes)
 
     # رزرو قبلی همین client حذف و رزرو جدید ساخته می‌شود (انتقال میز)
+    # تعیین شمارهٔ میز برای رزرو کل میز
+    try:
+        res_table = int(str(table).strip()) if table is not None else int(cleaned[0].split("-")[0])
+    except (ValueError, TypeError):
+        res_table = None
+    if res_table is not None:
+        reserved_seats = [f"{res_table}-{d}" for d in SEAT_DIRECTIONS]
+    else:
+        reserved_seats = list(cleaned)
     SeatReservation.objects.filter(client_id=client_id).delete()
     SeatReservation.objects.create(
         client_id=client_id,
-        seats=",".join(cleaned),
+        seats=",".join(reserved_seats),
         expires_at=expires_at,
     )
 
@@ -2946,10 +2996,22 @@ def _seats_taken_by_other_orders(order_id):
     for other in others:
         if not other.seats:
             continue
-        for raw in other.seats.split(","):
-            key = _normalize_seat_key(raw) or raw.strip()
-            if key:
-                taken.add(key)
+        try:
+            t = int(str(other.table).strip())
+        except (ValueError, TypeError):
+            t = None
+            try:
+                t = int(other.seats.split(",")[0].strip().split("-")[0])
+            except (ValueError, TypeError):
+                t = None
+        if t is not None:
+            for d in SEAT_DIRECTIONS:
+                taken.add(f"{t}-{d}")
+        else:
+            for raw in other.seats.split(","):
+                key = _normalize_seat_key(raw) or raw.strip()
+                if key:
+                    taken.add(key)
     return taken
 
 
