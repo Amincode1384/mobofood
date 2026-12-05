@@ -1009,6 +1009,7 @@ async function submitOrder() {
             const tableLabel = selectedSeat.tableLabel;
             const newOrder = {
                 id: orderId,
+                table: selectedSeat.tableIndex,
                 tableLabel: tableLabel,
                 createdAt: Date.now(),
                 token: trackingToken
@@ -1074,6 +1075,12 @@ let tableCardElements = {};
 let chairElements = {};
 let chairStageBuilt = false;
 
+// ---- تغییر میز سفارش فعال ----
+// وقتی مشتری دکمهٔ میز را می‌زند و سفارش فعالی دارد، میز/صندلی همان
+// سفارش به میز تازه منتقل می‌شود (فقط تا وقتی به «آمادهٔ ارسال» نرسیده است).
+let seatChangeContext = null;    // { orderId, oldTable, tableLabel } وقتی مودال در حالت تغییر باز است
+let seatChangeProposal = null;   // پیشنهاد تغییر تا لحظه‌ای که کاربر تأیید می‌کند
+
 // دریافت وضعیت اشغال صندلی‌ها از سرور
 async function fetchSeatOccupancy() {
     try {
@@ -1117,6 +1124,13 @@ function buildTableCards() {
 
 // کاربر میز را انتخاب کرد — به مرحله ۲ برو
 function handleTableClick(tableNumber) {
+    // در حالت تغییر میز، میز فعلی سفارش قابل انتخاب نیست؛
+    // میز جدید باید با میز قبلی فرق کند.
+    if (seatChangeContext && Number(tableNumber) === Number(seatChangeContext.oldTable)) {
+        showToast("میز جدید باید با میز فعلی تو فرق کند؛ یکی از میزهای دیگر را انتخاب کن.", "warning");
+        return;
+    }
+
     pendingTableNumber = tableNumber;
     pendingChairIds = [];
 
@@ -1299,7 +1313,7 @@ function initSeatPicker() {
     const backBtn = document.getElementById("seatBackBtn");
     const confirmBtn = document.getElementById("seatConfirmBtn");
 
-    if (pillBtn) pillBtn.addEventListener("click", openSeatModal);
+    if (pillBtn) pillBtn.addEventListener("click", handleSeatPillClick);
     if (closeBtn) closeBtn.addEventListener("click", closeSeatModal);
     if (overlay) overlay.addEventListener("click", function (e) {
         if (e.target === overlay) closeSeatModal();
@@ -1322,11 +1336,29 @@ function initSeatPicker() {
 
     if (confirmBtn) confirmBtn.addEventListener("click", confirmSeatSelection);
 
+    // گفت‌وگوی «مطمئنی میزت را عوض می‌کنی؟»
+    const changeOverlay = document.getElementById("seatChangeOverlay");
+    const changeClose = document.getElementById("seatChangeClose");
+    const changeCancel = document.getElementById("seatChangeCancel");
+    const changeConfirm = document.getElementById("seatChangeConfirm");
+
+    if (changeClose) changeClose.addEventListener("click", closeSeatChangeConfirm);
+    if (changeCancel) changeCancel.addEventListener("click", closeSeatChangeConfirm);
+    if (changeConfirm) changeConfirm.addEventListener("click", proceedWithSeatChange);
+    if (changeOverlay) changeOverlay.addEventListener("click", function (e) {
+        if (e.target === changeOverlay) closeSeatChangeConfirm();
+    });
+
     // ساخت کارت‌های میز ۴ تایی (مرحله ۱)
     buildTableCards();
 }
 
-async function openSeatModal() {
+async function openSeatModal(options) {
+    const opts = options || {};
+
+    // حالت عادی: انتخاب میز تازه. حالت تغییر: میز سفارش فعال عوض می‌شود.
+    seatChangeContext = opts.changeContext || null;
+
     const overlay = document.getElementById("seatOverlay");
     if (overlay) { overlay.classList.add("open"); lockBodyScroll(); }
 
@@ -1346,7 +1378,49 @@ async function openSeatModal() {
 
     resetSeatSummary();
     updateTableCardStates();
+    applySeatChangeModalMode();
 
+}
+
+// ظاهر مودال را با حالت جاری هماهنگ می‌کند (انتخاب تازه یا تغییر میز).
+function applySeatChangeModalMode() {
+    const hint = document.getElementById("seatTableHint");
+    const confirmBtn = document.getElementById("seatConfirmBtn");
+    const heading = document.querySelector("#seatOverlay .seat-modal-head h3");
+
+    Object.keys(tableCardElements).forEach(function (n) {
+        const card = tableCardElements[n];
+        const label = card.querySelector(".seat-table-label-small");
+        const isCurrent = seatChangeContext && Number(n) === Number(seatChangeContext.oldTable);
+
+        card.classList.toggle("locked", !!isCurrent);
+        card.classList.toggle("current-table", !!isCurrent);
+
+        if (label) {
+            label.textContent = isCurrent
+                ? "میز فعلی — غیرقابل انتخاب"
+                : ("میز " + n + " — ۴ صندلی");
+        }
+    });
+
+    if (!seatChangeContext) {
+        if (hint) hint.textContent = "روی یکی از میزهای بالا بزن";
+        if (confirmBtn) confirmBtn.textContent = "تأیید و مشاهده منو";
+        if (heading) heading.textContent = "انتخاب میز و صندلی";
+        return;
+    }
+
+    if (hint) {
+        hint.textContent = "میز " + seatChangeContext.oldTable +
+            " میز فعلی توست؛ برای تغییر باید یکی از میزهای دیگر را انتخاب کنی";
+    }
+    if (confirmBtn) confirmBtn.textContent = "تأیید و انتقال سفارش";
+    if (heading) heading.textContent = "تغییر میز و صندلی";
+
+    const summarySub = document.getElementById("seatSummarySub");
+    if (summarySub && pendingTableNumber === null) {
+        summarySub.textContent = "یکی از میزهای دیگر را انتخاب کن تا سفارشت به آن منتقل شود";
+    }
 }
 
 function closeSeatModal() {
@@ -1359,6 +1433,12 @@ function closeSeatModal() {
 
 function confirmSeatSelection() {
     if (pendingChairIds.length === 0 || pendingTableNumber === null) return;
+
+    // حالت تغییر میز: همین سفارش فعال به میز تازه منتقل می‌شود.
+    if (seatChangeContext) {
+        submitSeatChange(pendingTableNumber, pendingChairIds.slice());
+        return;
+    }
 
     selectedSeat = {
         tableIndex: pendingTableNumber,
@@ -1394,6 +1474,215 @@ function applySeatSelectionUI() {
 // ==========================================================
 // TOAST
 // ==========================================================
+
+// ==========================================================
+// CHANGE TABLE / SEAT — انتقال سفارش فعال به میز تازه
+// ==========================================================
+
+// سفارشی که در این وضعیت‌هاست مقصدش قطعی شده؛ میزش عوض نمی‌شود.
+// «ready» یعنی غذا در ستون «آمادهٔ ارسال» داشبورد است و تغییر میز ممنوع می‌شود.
+const SEAT_CHANGE_BLOCKED_STATUSES = [
+    "ready",
+    "sent",
+    "awaiting_confirmation",
+    "done",
+    "rejected"
+];
+
+function isSeatChangeBlocked(status) {
+    return SEAT_CHANGE_BLOCKED_STATUSES.indexOf(status) !== -1;
+}
+
+function currentTableOfOrder(order) {
+    if (!order) return null;
+    if (typeof order.table === "number" && !isNaN(order.table)) return order.table;
+    if (typeof order.table === "string" && /^[0-9]+$/.test(order.table.trim())) {
+        return Number(order.table.trim());
+    }
+    const match = String(order.tableLabel || "").match(/میز\s*([0-9]+)/);
+    return match ? Number(match[1]) : null;
+}
+
+// وضعیت واقعی یک سفارش را از سرور می‌پرسد (نه از حافظهٔ محلی).
+// gone=true یعنی سفارش دیگر وجود ندارد (مثلاً سرور ری‌ست شده است).
+async function fetchOrderStatus(orderId) {
+    try {
+        const response = await fetch(`/api/orders/${orderId}/`, {
+            headers: trackingHeaders(orderId)
+        });
+        if (response.status === 404) return { status: null, gone: true };
+        if (!response.ok) return { status: null, gone: false };
+        const data = await response.json();
+        return { status: data.status || null, gone: false };
+    } catch (error) {
+        console.error("Order status fetch failed:", error);
+        return { status: null, gone: false };
+    }
+}
+
+// جدیدترین سفارشی که هنوز در جریان است.
+async function findActiveOrder() {
+    const history = getOrderHistory();
+    let unknown = 0;
+
+    for (let i = 0; i < history.length; i++) {
+        const info = await fetchOrderStatus(history[i].id);
+        if (info.gone) continue;
+        if (!info.status) { unknown++; continue; }
+        if (info.status === "done" || info.status === "rejected") continue;
+        return { order: history[i], status: info.status, unknown: false };
+    }
+
+    return { order: null, status: null, unknown: unknown > 0 };
+}
+
+// دکمهٔ میز در نوار بالا: انتخاب میز تازه یا تغییر میز سفارش فعال.
+async function handleSeatPillClick() {
+    const active = await findActiveOrder();
+
+    if (active.order) {
+        const oldTable = currentTableOfOrder(active.order);
+
+        // شرط اول: سفارش در ستون «آمادهٔ ارسال» (یا بعد از آن) باشد → تغییر ممنوع
+        if (isSeatChangeBlocked(active.status) || oldTable === null) {
+            showToast(
+                "سفارش شما به مرحلهٔ آمادهٔ ارسال رسیده و مقصدش قطعی شده است؛ تغییر میز و صندلی امکان‌پذیر نیست.",
+                true
+            );
+            return;
+        }
+
+        askSeatChangeConfirm(active.order, oldTable);
+        return;
+    }
+
+    if (active.unknown) {
+        showToast("امکان بررسی وضعیت سفارش نیست؛ کمی بعد دوباره تلاش کن.", true);
+        return;
+    }
+
+    seatChangeContext = null;
+    seatChangeProposal = null;
+    openSeatModal();
+}
+
+// شرط دوم: تأیید صریح مشتری قبل از تغییر میز و صندلی
+function askSeatChangeConfirm(order, oldTable) {
+    seatChangeProposal = {
+        orderId: order.id,
+        oldTable: Number(oldTable),
+        tableLabel: order.tableLabel || ("میز " + oldTable)
+    };
+
+    const overlay = document.getElementById("seatChangeOverlay");
+    const title = document.getElementById("seatChangeTitle");
+    const sub = document.getElementById("seatChangeSub");
+
+    if (title) title.textContent = "مطمئنی میز و صندلی‌ات عوض بشه؟";
+    if (sub) {
+        sub.textContent = "سفارش شمارهٔ " + order.id + " الان روی " +
+            (order.tableLabel || ("میز " + oldTable)) +
+            " ثبت شده. با تأیید، همین سفارش به میز جدیدت منتقل می‌شود.";
+    }
+
+    if (overlay) {
+        overlay.classList.add("open");
+        lockBodyScroll();
+    }
+}
+
+function closeSeatChangeConfirm() {
+    const overlay = document.getElementById("seatChangeOverlay");
+    if (overlay && overlay.classList.contains("open")) {
+        overlay.classList.remove("open");
+        unlockBodyScroll();
+    }
+    seatChangeProposal = null;
+}
+
+function proceedWithSeatChange() {
+    const proposal = seatChangeProposal;
+    if (!proposal) return;
+
+    closeSeatChangeConfirm();
+    seatChangeContext = proposal;
+    openSeatModal({ changeContext: proposal });
+}
+
+// ثبت نهایی تغییر میز روی سرور؛ سفارش و داشبورد هر دو از دیتابیس
+// می‌خوانند، پس بعد از این درخواست میز جدید همه‌جا دیده می‌شود.
+async function submitSeatChange(tableNumber, chairIds) {
+    if (!seatChangeContext) return;
+
+    const orderId = seatChangeContext.orderId;
+    const confirmBtn = document.getElementById("seatConfirmBtn");
+    if (confirmBtn) confirmBtn.disabled = true;
+
+    try {
+        const response = await fetch(`/api/orders/${orderId}/change-seat/`, {
+            method: "POST",
+            headers: Object.assign(
+                { "Content-Type": "application/json", "X-CSRFToken": csrftoken },
+                trackingHeaders(orderId)
+            ),
+            body: JSON.stringify({ table: tableNumber, seats: chairIds })
+        });
+
+        const data = await response.json().catch(function () { return {}; });
+
+        if (!response.ok || !data.success) {
+            showToast(data.error || "تغییر میز انجام نشد.", true);
+            return;
+        }
+
+        const tableLabel = data.table_label ||
+            ("میز " + tableNumber + " (" + chairIds.length + " صندلی)");
+
+        selectedSeat = {
+            tableIndex: tableNumber,
+            chairIds: chairIds.slice(),
+            tableLabel: tableLabel
+        };
+        sessionStorage.setItem("selectedSeat", JSON.stringify(selectedSeat));
+
+        updateOrderTable(orderId, tableNumber, tableLabel);
+
+        seatChangeContext = null;
+
+        applySeatSelectionUI();
+        closeSeatModal();
+
+        showToast("میز و صندلی سفارش شما به " + tableLabel + " تغییر کرد.", false);
+
+        // اگر پنجرهٔ پیگیری باز است، فوراً میز جدید را نشان بده
+        const drawer = document.getElementById("trackDrawer");
+        if (drawer && drawer.classList.contains("open")) {
+            loadOrderTracking(orderId, tableLabel);
+        }
+    } catch (error) {
+        console.error("Change Seat Error:", error);
+        showToast("خطا در ارتباط با سرور", true);
+    } finally {
+        if (confirmBtn) confirmBtn.disabled = false;
+    }
+}
+
+// نسخهٔ محلی سفارش (تاریخچه/پیگیری) را با میز جدید هماهنگ می‌کند.
+function updateOrderTable(orderId, tableNumber, tableLabel) {
+    const list = getOrderHistory();
+    list.forEach(function (entry) {
+        if (String(entry.id) === String(orderId)) {
+            entry.table = tableNumber;
+            entry.tableLabel = tableLabel;
+        }
+    });
+    saveOrderHistory(list);
+
+    const successTable = document.getElementById("successTableLabel");
+    if (successTable) successTable.textContent = tableLabel;
+    const trackSeat = document.getElementById("trackSeatLabel");
+    if (trackSeat) trackSeat.textContent = tableLabel;
+}
 
 function showToast(message, type) {
     const toast = document.getElementById("toast");

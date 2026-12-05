@@ -2712,6 +2712,213 @@ def customer_confirm_order(request, id):
 
 
 # =========================================================
+# 🔄 تغییر میز و صندلی سفارش توسط خود مشتری
+# =========================================================
+
+# تا وقتی غذا در آشپزخانه است، مشتری می‌تواند میزش را عوض کند.
+# به‌محض رسیدن سفارش به ستون «آمادهٔ ارسال» (ready) مقصد قطعی می‌شود؛
+# همچنین پس از «ارسال‌شده» (ربات در مسیر) یا تحویل/رد تغییر ممنوع است
+# تا غذا به میز اشتباه نرود.
+SEAT_CHANGE_BLOCKED_STATUSES = {
+    order_status.STATUS_READY,
+    order_status.STATUS_SENT,
+    order_status.STATUS_AWAITING_CONFIRMATION,
+    order_status.STATUS_DONE,
+    order_status.STATUS_REJECTED,
+}
+
+SEAT_DIRECTIONS = ("top", "right", "bottom", "left")
+
+# کلید صندلی مثل "3-top" یا "T3-top" (هر دو قالب در داده‌ها وجود دارد)
+SEAT_KEY_RE = re.compile(r"^[Tt]?(\d+)-(top|right|bottom|left)$")
+
+
+def _normalize_seat_key(value):
+    """کلید صندلی را به قالب یکسان ``<table>-<direction>`` برمی‌گرداند.
+
+    کلیدهای ذخیره‌شده در داده‌های قدیمی با پیشوند ``T`` هستند و کلیدهای
+    سمت رابط مشتری بدون آن؛ برای مقایسهٔ درست اشغال صندلی هر دو یکی می‌شوند.
+    """
+    if not isinstance(value, str):
+        return None
+    match = SEAT_KEY_RE.match(value.strip())
+    if not match:
+        return None
+    return f"{int(match.group(1))}-{match.group(2)}"
+
+
+def _parse_change_seats(seats, table):
+    """اعتبارسنجی صندلی‌های درخواست تغییر میز؛ همه باید روی ``table`` باشند."""
+    if not isinstance(seats, list) or not seats:
+        raise ValidationError(
+            "حداقل یک صندلی باید انتخاب شود.", code="seat_required"
+        )
+
+    cleaned = []
+    for raw in seats:
+        key = _normalize_seat_key(raw)
+        if key is None:
+            raise ValidationError("صندلی انتخاب‌شده نامعتبر است.", code="seat_invalid")
+        if int(key.split("-")[0]) != table:
+            raise ValidationError(
+                "همهٔ صندلی‌ها باید روی میز انتخاب‌شده باشند.",
+                code="seat_table_mismatch",
+            )
+        if key not in cleaned:
+            cleaned.append(key)
+
+    return cleaned
+
+
+def _seats_taken_by_other_orders(order_id):
+    """صندلی‌های اشغال‌شده توسط سفارش‌های فعال دیگر (به‌جز همین سفارش)."""
+    taken = set()
+    others = (
+        Order.objects
+        .exclude(id=order_id)
+        .exclude(status__in=[order_status.STATUS_DONE, order_status.STATUS_REJECTED])
+    )
+    for other in others:
+        if not other.seats:
+            continue
+        for raw in other.seats.split(","):
+            key = _normalize_seat_key(raw) or raw.strip()
+            if key:
+                taken.add(key)
+    return taken
+
+
+@_serialize_sqlite_writes
+@transaction.atomic
+def change_order_seat(request, id):
+    """
+    تغییر میز/صندلی یک سفارش فعال توسط صاحب همان سفارش.
+
+    قواعد:
+      - فقط با توکن پیگیری همان سفارش (یا Session همین مرورگر).
+      - سفارشی که به «ارسال‌شده»/«تحویل‌شده»/«رد‌شده» رسیده باشد تغییر نمی‌کند.
+      - میز جدید باید با میز قبلی متفاوت و شماره‌اش معتبر باشد.
+      - صندلی‌های انتخابی باید آزاد باشند.
+      - مقصد مأموریت ربات (اگر هنوز فعال است) هم به میز جدید منتقل می‌شود
+        تا غذا به همان میزی برود که مشتری دوباره انتخاب کرده است.
+    """
+    if request.method != "POST":
+        return JsonResponse({"success": False, "error": "POST only"}, status=405)
+
+    if rate_limited("change-seat", _client_ip(request), limit=30, window=60):
+        return _rate_limited_response()
+
+    order = Order.objects.select_for_update().filter(id=id).first()
+
+    authorized = False
+    if order is not None:
+        authorized, _token = authorize_order_request(request, order)
+
+    if not authorized:
+        if rate_limited("change-seat-fail", _client_ip(request), limit=20, window=60):
+            return _rate_limited_response()
+        return _tracking_denied_response()
+
+    if order.status in SEAT_CHANGE_BLOCKED_STATUSES:
+        return _no_store(
+            JsonResponse(
+                {
+                    "success": False,
+                    "code": "seat_change_blocked",
+                    "error": (
+                        "سفارش شما به مرحلهٔ آمادهٔ ارسال رسیده و مقصد آن قطعی شده است؛ "
+                        "تغییر میز و صندلی امکان‌پذیر نیست."
+                    ),
+                },
+                status=409,
+            )
+        )
+
+    try:
+        data = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        return JsonResponse(
+            {"success": False, "error": "درخواست نامعتبر است."}, status=400
+        )
+
+    try:
+        table = validate_table_number(data.get("table"))
+    except ValidationError as e:
+        return JsonResponse(
+            {"success": False, "error": str(e.message), "code": e.code},
+            status=400,
+        )
+
+    try:
+        old_table = int(str(order.table).strip())
+    except (ValueError, TypeError):
+        old_table = None
+
+    if old_table == table:
+        return JsonResponse(
+            {
+                "success": False,
+                "code": "same_table",
+                "error": "میز جدید باید با میز فعلی شما فرق کند.",
+            },
+            status=400,
+        )
+
+    try:
+        seat_keys = _parse_change_seats(data.get("seats"), table)
+    except ValidationError as e:
+        return JsonResponse(
+            {"success": False, "error": str(e.message), "code": e.code},
+            status=400,
+        )
+
+    taken = _seats_taken_by_other_orders(order.id)
+    conflicting = [key for key in seat_keys if key in taken]
+    if conflicting:
+        return JsonResponse(
+            {
+                "success": False,
+                "code": "seat_taken",
+                "error": (
+                    "متأسفانه یکی از صندلی‌های انتخابی همین الان رزرو شده است. "
+                    "لطفاً صندلی دیگری انتخاب کنید."
+                ),
+            },
+            status=409,
+        )
+
+    order.table = str(table)
+    order.seats = ",".join(seat_keys)
+    order.save(update_fields=["table", "seats"])
+
+    # مأموریت ربات هنوز اجرا نشده است (وگرنه سفارش sent بود)؛ مقصدش را
+    # هم به میز جدید تغییر می‌دهیم تا فرمان حرکت به میز قدیمی نرود.
+    mission = getattr(order, "mission", None)
+    if mission is not None and mission_status.is_active(mission.status):
+        mission.destination_table = str(table)
+        mission.save(update_fields=["destination_table"])
+    else:
+        mission = None
+
+    broadcast_order_event("order_updated", serialize_order(order))
+
+    return _no_store(
+        JsonResponse(
+            {
+                "success": True,
+                "order_id": order.id,
+                "table": table,
+                "seats": seat_keys,
+                "table_label": f"میز {table} ({len(seat_keys)} صندلی)",
+                "status": order.status,
+                "mission_updated": mission is not None,
+                "message": "میز و صندلی سفارش شما با موفقیت تغییر کرد.",
+            }
+        )
+    )
+
+
+# =========================================================
 # رسیدگی شف به سفارشی که مشتری گفته «نرسیده»
 # =========================================================
 

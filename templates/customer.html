@@ -399,6 +399,9 @@ button{font-family:inherit;cursor:pointer;}
 }
 .seat-table-card.locked:hover{transform:none;box-shadow:none;border-color:var(--line);}
 
+/* میز فعلی سفارش در حالت «تغییر میز» — قابل انتخاب نیست */
+.seat-table-card.current-table{border-color:rgba(194,73,91,.45);opacity:.45;}
+
 .seat-table-card .table-busy-badge{
   position:absolute;top:-8px;right:-8px;background:var(--rose);color:#fff;
   font-size:.6rem;font-weight:700;padding:3px 7px;border-radius:8px;
@@ -681,6 +684,32 @@ button{font-family:inherit;cursor:pointer;}
   <button class="fab track-fab" id="trackFab" title="پیگیری سفارش‌ها"><i class="bi bi-truck"></i><span class="ping" id="trackPing" style="display:none;"></span></button>
 </div>
 
+    <!-- تأیید تغییر میز/صندلی سفارش فعال (قبل از ارسال) -->
+    <div class="seat-overlay" id="seatChangeOverlay">
+      <div class="seat-modal">
+        <div class="seat-modal-head">
+          <h3>تغییر میز و صندلی</h3>
+          <button class="drawer-close" id="seatChangeClose"><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <div class="seat-summary" style="margin-top:8px;">
+          <div class="ss-info">
+            <h5 id="seatChangeTitle">مطمئنی میز و صندلی‌ات عوض بشه؟</h5>
+            <p id="seatChangeSub">—</p>
+          </div>
+        </div>
+
+        <div class="seat-phase-hint">
+          با تأیید، همین سفارش به میز جدیدت منتقل می‌شود و آشپزخانه آن را به همان میز می‌فرستد.
+        </div>
+
+        <div style="display:flex;gap:10px;margin-top:14px;">
+          <button class="btn-book-confirm" id="seatChangeCancel" style="background:rgba(247,245,240,.06);color:var(--text-dim);border:1px solid var(--line);">انصراف</button>
+          <button class="btn-book-confirm" id="seatChangeConfirm">بله، تغییر بده</button>
+        </div>
+      </div>
+    </div>
+
     <div class="seat-overlay" id="seatOverlay">
       <div class="seat-modal">
         <div class="seat-modal-head"><h3>انتخاب میز و صندلی</h3><button class="drawer-close" id="seatClose"><i class="bi bi-x-lg"></i></button></div>
@@ -735,6 +764,6 @@ button{font-family:inherit;cursor:pointer;}
 <div class="toast" id="toast"><i class="bi bi-check-circle-fill" id="toastIcon"></i><span id="toastMsg"></span></div>
 
 {{ table_numbers|json_script:"floor-table-numbers" }}
-<script src="../static/js/customer.js?v=20261202"></script>
+<script src="../static/js/customer.js?v=20261205"></script>
 </body>
 </html>
