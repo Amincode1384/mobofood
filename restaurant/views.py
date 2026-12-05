@@ -1249,7 +1249,11 @@ def create_order(request):
 
         # جلوگیری از رزرو دوباره‌ی صندلی‌هایی که همین الان توسط
         # سفارش فعال دیگری اشغال شده‌اند (وضعیت واقعی، نه فرضی)
-        active_orders = Order.objects.exclude(status__in=["done", "rejected"])
+        # صندلی‌های سفارش‌های قدیمی‌تر از ۱۰ دقیقه دیگر مشغول نیستند.
+        busy_cutoff = timezone.now() - timedelta(minutes=10)
+        active_orders = Order.objects.exclude(
+            status__in=["done", "rejected"]
+        ).filter(created_at__gte=busy_cutoff)
         already_taken = set()
         for active in active_orders:
             if active.seats:
@@ -1447,13 +1451,16 @@ def create_order(request):
         idempotency_record.order = order
         idempotency_record.save(update_fields=["order"])
 
-        # رزرو صندلی: در صورت ثبت سفارش، مدت رزرو به ۱۰ دقیقه افزایش می‌یابد.
+        # رزرو صندلی: در صورت ثبت سفارش، مدت رزرو به ۱۰ دقیقه افزایش
+        # می‌یابد و کل میز (همهٔ صندلی‌های آن) تا ~۱۰ دقیقه مشغول
+        # می‌ماند تا کسی دیگر روی همان میز ننشیند.
         if client_id:
             now = timezone.now()
             SeatReservation.objects.filter(client_id=client_id).delete()
+            table_seats = [f"{table}-{d}" for d in SEAT_DIRECTIONS]
             SeatReservation.objects.create(
                 client_id=client_id,
-                seats=",".join(seats),
+                seats=",".join(table_seats),
                 expires_at=now + timedelta(minutes=10),
                 order=order,
             )
@@ -1621,9 +1628,13 @@ def _reservation_occupied_seats(exclude_client_id=None, exclude_order_id=None):
 
 def get_seats_status(request):
 
+    # صندلی‌های سفارش فعال فقط تا ~۱۰ دقیقه پس از ثبت سفارش مشغول
+    # می‌مانند (پس از آن میز آزاد می‌شود حتی اگر سفارش هنوز تحویل
+    # داده نشده باشد) — هماهنگ با رزرو ۱۰ دقیقه‌ای پس از سفارش.
+    busy_cutoff = timezone.now() - timedelta(minutes=10)
     active_orders = Order.objects.exclude(
         status__in=["done", "rejected"]
-    ).exclude(seats="")
+    ).exclude(seats="").filter(created_at__gte=busy_cutoff)
 
     occupied = set()
 
@@ -2925,10 +2936,12 @@ def _parse_change_seats(seats, table):
 def _seats_taken_by_other_orders(order_id):
     """صندلی‌های اشغال‌شده توسط سفارش‌های فعال دیگر (به‌جز همین سفارش)."""
     taken = set()
+    busy_cutoff = timezone.now() - timedelta(minutes=10)
     others = (
         Order.objects
         .exclude(id=order_id)
         .exclude(status__in=[order_status.STATUS_DONE, order_status.STATUS_REJECTED])
+        .filter(created_at__gte=busy_cutoff)
     )
     for other in others:
         if not other.seats:
@@ -3044,10 +3057,12 @@ def change_order_seat(request, id):
     order.seats = ",".join(seat_keys)
     order.save(update_fields=["table", "seats"])
 
-    # انتقال زمان باقی‌ماندهٔ رزرو به میز جدید (بدون تغییر expires_at)
+    # انتقال زمان باقی‌ماندهٔ رزرو به میز جدید (بدون تغییر expires_at)؛
+    # کل میز جدید (همهٔ صندلی‌های آن) تا پایان همان مهلت مشغول می‌ماند.
     reservation = SeatReservation.objects.filter(order=order).order_by("-expires_at").first()
     if reservation is not None:
-        reservation.seats = ",".join(seat_keys)
+        new_table_seats = [f"{table}-{d}" for d in SEAT_DIRECTIONS]
+        reservation.seats = ",".join(new_table_seats)
         reservation.save(update_fields=["seats", "updated_at"])
 
     # مأموریت ربات هنوز اجرا نشده است (وگرنه سفارش sent بود)؛ مقصدش را
