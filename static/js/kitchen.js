@@ -21,6 +21,11 @@ const csrftoken = getCookie("csrftoken");
 // ---- state ----
 const orders = new Map(); // id -> order object (server shape from serialize_order)
 const missions = new Map(); // mission_uid -> mission object
+// شناسهٔ سفارش‌هایی که تاکنون روی برد دیده شده‌اند (برای جلوگیری از
+// اعلان تکراری و تشخیص سفارش‌های تازه در حالت polling/REST).
+const knownOrderIds = new Set();
+const notifiedOrderIds = new Set();
+let initialSnapshotReceived = false;
 let ws = null;
 let wsAttempts = 0;
 let pollingFallback = null;
@@ -173,13 +178,24 @@ function handleServerEvent(data) {
         (data.orders || []).forEach(order => {
             if (isBoardStatus(order.status)) {
                 seenOrders.add(order.id);
+                const isNew = !knownOrderIds.has(order.id);
                 upsertOrder(order);
+                // سفارش تازه: فقط بعد از اولین snapshot (تا سفارش‌های موجود
+                // هنگام باز شدن صفحه اعلان ایجاد نکنند) اعلان بده.
+                if (isNew && initialSnapshotReceived) {
+                    notifyNewOrder(order);
+                }
+                knownOrderIds.add(order.id);
             }
         });
         // remove any cards we're showing that the snapshot no longer includes
         Array.from(orders.keys()).forEach(id => {
-            if (!seenOrders.has(id)) removeOrder(id);
+            if (!seenOrders.has(id)) {
+                removeOrder(id);
+                knownOrderIds.delete(id);
+            }
         });
+        if (!initialSnapshotReceived) initialSnapshotReceived = true;
 
         // load missions if included in snapshot
         if (data.missions) {
@@ -189,21 +205,12 @@ function handleServerEvent(data) {
     }
 
     if (data.event === "new_order") {
-        upsertOrder(data.order);
-        beep();
         const order = data.order || {};
-        const customerName = (order.customer_name && String(order.customer_name).trim())
-            ? String(order.customer_name).trim()
-            : "مشتری";
-        const foodNames = (order.items || [])
-            .map(i => i && i.name ? i.name + (Number(i.quantity) > 1 ? ` ×${i.quantity}` : "") : "")
-            .filter(Boolean)
-            .join("، ");
-        const foods = foodNames || "غذا";
-        showToast(
-            `مشتری عزیر به نام ${customerName} غذا ${foods} برای میز ${order.table} سفارش داده‌اند`,
-            "success"
-        );
+        if (!knownOrderIds.has(order.id)) {
+            knownOrderIds.add(order.id);
+        }
+        upsertOrder(order);
+        notifyNewOrder(order);
         return;
     }
 
@@ -240,6 +247,25 @@ function beep() {
         osc.start();
         osc.stop(ctx.currentTime + 0.35);
     } catch (e) { /* ignore — non-critical */ }
+}
+
+// اعلان ثبت سفارش جدید همراه با صدا (برای هر دو حالت WebSocket و polling).
+function notifyNewOrder(order) {
+    if (!order || notifiedOrderIds.has(order.id)) return;
+    notifiedOrderIds.add(order.id);
+    beep();
+    const customerName = (order.customer_name && String(order.customer_name).trim())
+        ? String(order.customer_name).trim()
+        : "مشتری";
+    const foodNames = (order.items || [])
+        .map(i => i && i.name ? i.name + (Number(i.quantity) > 1 ? ` ×${i.quantity}` : "") : "")
+        .filter(Boolean)
+        .join("، ");
+    const foods = foodNames || "غذا";
+    showToast(
+        `مشتری عزیر به نام ${customerName} غذا ${foods} برای میز ${order.table} سفارش داده‌اند`,
+        "success"
+    );
 }
 
 // ===============================
@@ -320,6 +346,7 @@ function upsertOrder(order) {
 function removeOrder(id) {
     if (!orders.has(id)) return;
     orders.delete(id);
+    knownOrderIds.delete(id);
     const card = document.getElementById("order-" + id);
     if (card) card.remove();
     refreshCounts();
