@@ -81,7 +81,6 @@ window.onload = function () {
     initLoader();
     initAuthGate();
     initMarquee();
-    initMusicToggle();
     initSeatPicker();
     initTrackDrawer();
     initContinueBar();
@@ -446,47 +445,6 @@ function initMarquee() {
         });
     }
     track.innerHTML = html;
-}
-
-
-// ==========================
-// Background music toggle
-// ==========================
-
-const AUDIO_SRC = "/static/audio/ambient.mp3"; // update to your actual track
-let bgAudio = null;
-let musicPlaying = false;
-
-function initMusicToggle() {
-    const btn = document.getElementById("musicToggle");
-
-    bgAudio = new Audio(AUDIO_SRC);
-    bgAudio.loop = true;
-    bgAudio.volume = 0.4;
-
-    function toggleMusic() {
-        if (!bgAudio) return;
-        if (musicPlaying) {
-            bgAudio.pause();
-            musicPlaying = false;
-        } else {
-            bgAudio.play().catch(function (err) {
-                console.warn("Background music could not start:", err);
-            });
-            musicPlaying = true;
-        }
-        updateMusicIcon();
-    }
-
-    if (btn) btn.addEventListener("click", toggleMusic);
-}
-
-function updateMusicIcon() {
-    const el = document.getElementById("musicToggle");
-    if (!el) return;
-    const icon = el.querySelector("i");
-    el.classList.toggle("active", musicPlaying);
-    if (icon) icon.className = musicPlaying ? "bi bi-volume-up-fill" : "bi bi-volume-mute-fill";
 }
 
 
