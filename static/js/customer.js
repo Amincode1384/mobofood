@@ -155,7 +155,7 @@ function finishLoaderProgress() {
     setLoaderProgress(100);
     const enterBtn = document.getElementById("loaderEnter");
     if (enterBtn) enterBtn.classList.add("ready");
-    setTimeout(hideLoader, 900);
+    // صفحهٔ لودینگ تا کلیک کاربر روی «ورود به منو» باقی می‌ماند.
 }
 
 function hideLoader() {
