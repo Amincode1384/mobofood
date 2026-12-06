@@ -1087,6 +1087,7 @@ let occupiedChairs = new Set();   // از بک‌اند پر می‌شود (مث
 let tableCardElements = {};
 let chairElements = {};
 let chairStageBuilt = false;
+let builtChairTable = null;      // میزی که صندلی‌های مرحلهٔ ۲ برایش ساخته شده است
 
 // ---- تغییر میز سفارش فعال ----
 // وقتی مشتری دکمهٔ میز را می‌زند و سفارش فعالی دارد، میز/صندلی همان
@@ -1192,35 +1193,44 @@ function updateTableCardStates() {
 }
 
 // مرحله ۲: ساخت میز بزرگ + ۴ صندلی دورش
+// اگر کاربر میز دیگری انتخاب کند، صندلی‌ها باید با کلیدهای همان میز
+// از نو ساخته شوند؛ وگرنه کلیدها و وضعیت قبلی روی میز جدید می‌ماند.
 function buildChairStage(tableNumber) {
-    if (chairStageBuilt) return;
-    chairStageBuilt = true;
+    if (chairStageBuilt && builtChairTable === tableNumber) return;
 
     const top = document.getElementById("chairTop");
     const right = document.getElementById("chairRight");
     const bottom = document.getElementById("chairBottom");
     const left = document.getElementById("chairLeft");
 
+    chairElements = {};
     [top, right, bottom, left].forEach(function (el) {
         if (!el) return;
 
-        el.innerHTML = "";
         const dir = el.dataset.chair;
         const chairKey = tableNumber + "-" + dir;
         el.dataset.chairKey = chairKey;
         el.dataset.tableNumber = tableNumber;
+
+        // وضعیت قبلی (مشغول/آزاد/انتخاب) باید پاک شود
+        el.classList.remove("occupied", "free", "selected");
 
         // برچسب جهت صندلی را درون آیکون بنویس
         el.innerHTML = `
             <span class="chair-label">${dir === "top" ? "بالا" : dir === "right" ? "راست" : dir === "bottom" ? "پایین" : "چپ"}</span>
         `;
 
-        el.addEventListener("click", function () {
+        // onclick (نه addEventListener) تا با هر بار بازسازی، شنوندهٔ قبلی
+        // با کلید میز قدیمی باقی نماند.
+        el.onclick = function () {
             handleChairClick(chairKey);
-        });
+        };
 
         chairElements[chairKey] = el;
     });
+
+    chairStageBuilt = true;
+    builtChairTable = tableNumber;
 
     updateTableCardStates();
 }
