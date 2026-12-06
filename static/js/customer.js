@@ -1,6 +1,6 @@
 /*
 ==========================
-LUMEN — Smart Menu
+Robo_food — Smart Menu
 customer.js
 ==========================
 API endpoints used:
@@ -49,10 +49,10 @@ let foodsLoaded = false;
 // رفرش/خروج و ورود دوباره رزرو را حفظ کند).
 function getClientId() {
     try {
-        let id = localStorage.getItem("lumenClientId");
+        let id = localStorage.getItem("roboFoodClientId");
         if (!id) {
             id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + "-" + Math.random().toString(16).slice(2));
-            localStorage.setItem("lumenClientId", id);
+            localStorage.setItem("roboFoodClientId", id);
         }
         return id;
     } catch (e) {
@@ -80,7 +80,6 @@ window.onload = function () {
 
     initLoader();
     initAuthGate();
-    initMarquee();
     initSeatPicker();
     initTrackDrawer();
     initContinueBar();
@@ -90,9 +89,18 @@ window.onload = function () {
     const savedCart = sessionStorage.getItem("cart");
     if (savedCart) cart = JSON.parse(savedCart);
 
-    // هر بار رفرش: میز باید دوباره انتخاب شود (نه از sessionStorage بازیابی شود).
+    // میز انتخاب‌شده پس از رفرش حفظ می‌شود تا سفارش نیمه‌کاره از دست نرود.
     selectedSeat = null;
-    try { sessionStorage.removeItem("selectedSeat"); } catch (e) { /* ignore */ }
+    try {
+        const savedSeat = sessionStorage.getItem("selectedSeat");
+        if (savedSeat) selectedSeat = JSON.parse(savedSeat);
+    } catch (e) {
+        selectedSeat = null;
+    }
+    if (selectedSeat) {
+        applySeatSelectionUI();
+        renewSeatHold();
+    }
 
     renderCart();
     setupCartDrawer();
@@ -156,8 +164,12 @@ function hideLoader() {
     loader.classList.add("hidden");
     stop3DLoaderShape();
 
-    // هیچ هویتی ذخیره نمیشود: هر بار که سایت باز شود همان صفحهٔ ورود
-    // با فیلد اسمِ خالی نشان داده میشود تا کاربر هر بار اسم تازه وارد کند.
+    // هویت ذخیره‌شده یعنی ورود دوباره لازم نیست؛ مستقیم می‌رویم سراغ منو.
+    if (currentUserIdentity) {
+        applyUserIdentity(currentUserIdentity);
+        if (selectedSeat) applySeatSelectionUI();
+        return;
+    }
     openAuthOverlay();
 }
 
@@ -241,12 +253,41 @@ function stop3DLoaderShape() {
 
 
 // ==========================================================
-// AUTH GATE — هر ورود = یک اسم تازه
-// هیچ اسمی در مرورگر یا سایت ذخیره نمیشود؛ هویت فقط برای همین
-// بازدید (در حافظهٔ صفحه) نگه داشته میشود و با رفرش پاک میشود.
+// AUTH GATE — هویت ذخیره‌شده = بدون ورود دوباره
+// اسم/شماره در localStorage می‌مانند؛ با رفرش فرم دوباره باز نمی‌شود،
+// اما با کلیک روی چیپ پروفایل قابل ویرایش است.
 // ==========================================================
 
 let currentUserIdentity = null;
+
+// هویت مشتری بین رفرش‌ها در localStorage می‌ماند تا هر بار لازم نباشد
+// دوباره اسم و شماره وارد شود.
+const USER_STORAGE_KEY = "roboFoodUser";
+
+function loadSavedUser() {
+    try {
+        const raw = localStorage.getItem(USER_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.name) return null;
+        return { name: String(parsed.name), phone: parsed.phone || null };
+    } catch (e) {
+        return null;
+    }
+}
+
+function saveUserIdentity(user) {
+    try {
+        if (user && user.name) {
+            localStorage.setItem(USER_STORAGE_KEY, JSON.stringify({
+                name: user.name,
+                phone: user.phone || null
+            }));
+        } else {
+            localStorage.removeItem(USER_STORAGE_KEY);
+        }
+    } catch (e) { /* ignore */ }
+}
 
 // --- اعتبارسنجی زندهٔ شمارهٔ تلفن (همان قواعد سمت سرور) ---
 // هدف: خطای قالب شماره فقط هنگامِ تایپ گفته شود، هرگز در مرحلهٔ
@@ -313,16 +354,35 @@ function initAuthGate() {
     const form = document.getElementById("authForm");
     if (!overlay) return;
 
-    // هیچ هویت ذخیره‌شده‌ای خوانده نمیشود؛ همیشه فرمِ خالی نشان داده میشود.
-    // کلید قدیمی که در نسخه‌های قبل در localStorage ذخیره میشد هم پاک میشود.
-    try { localStorage.removeItem("lumenUser"); } catch (e) { /* ignore */ }
-    // (قبل از باز شدن فرم، مقدارهای قبلی پاک میشوند.)
+    // هویت ذخیره‌شده (اگر باشد) بازگردانی می‌شود؛ پس از رفرش دوباره
+    // لازم نیست اسم و شماره وارد شود.
+    const savedUser = loadSavedUser();
     const nameInput0 = document.getElementById("authName");
     const phoneInput0 = document.getElementById("authPhone");
-    if (nameInput0) nameInput0.value = "";
-    if (phoneInput0) phoneInput0.value = "";
+    if (savedUser) {
+        currentUserIdentity = savedUser;
+        applyUserIdentity(savedUser);
+        if (nameInput0) nameInput0.value = savedUser.name;
+        if (phoneInput0) phoneInput0.value = savedUser.phone || "";
+    } else {
+        currentUserIdentity = null;
+        if (nameInput0) nameInput0.value = "";
+        if (phoneInput0) phoneInput0.value = "";
+    }
     const status0 = document.getElementById("authPhoneStatus");
     if (status0) { status0.className = "auth-field-status"; status0.textContent = ""; }
+
+    // کلیک روی چیپ پروفایل: ویرایش نام و شماره با همان فرم.
+    const chip = document.getElementById("userChip");
+    if (chip) {
+        chip.style.cursor = "pointer";
+        chip.title = "ویرایش نام";
+        chip.addEventListener("click", function () {
+            if (nameInput0) nameInput0.value = currentUserIdentity ? currentUserIdentity.name : "";
+            if (phoneInput0) phoneInput0.value = (currentUserIdentity && currentUserIdentity.phone) ? currentUserIdentity.phone : "";
+            openAuthOverlay();
+        });
+    }
 
     if (form) {
         form.addEventListener("submit", function (e) {
@@ -353,16 +413,19 @@ function initAuthGate() {
                 updatePhoneStatus(true);
             }
 
-            // فقط در حافظهٔ همین صفحه؛ نه localStorage، نه sessionStorage،
-            // نه هیچ جای دیگر — رفرش = اسمِ جدید.
+            // هویت در localStorage ذخیره می‌شود تا با رفرش حفظ شود.
             currentUserIdentity = { name: name, phone: normalizedPhone };
+            saveUserIdentity(currentUserIdentity);
             applyUserIdentity(currentUserIdentity);
 
-            // فرم برای ورود بعدی کاملاً خالی میماند.
-            if (nameInput) nameInput.value = "";
-            if (phoneInput) phoneInput.value = "";
+            // مقدارها در فرم می‌مانند تا برای ویرایش بعدی آماده باشند.
+            if (nameInput) nameInput.value = name;
+            if (phoneInput) phoneInput.value = normalizedPhone || "";
             const status = document.getElementById("authPhoneStatus");
-            if (status) { status.className = "auth-field-status"; status.textContent = ""; }
+            if (status) {
+                status.className = normalizedPhone ? "auth-field-status show ok" : "auth-field-status";
+                status.textContent = normalizedPhone ? "قالب شماره درسته." : "";
+            }
 
             closeAuthOverlay();
 
@@ -421,31 +484,6 @@ function maybeOpenSeatGate() {
     openSeatModal();
 }
 
-
-// ==========================
-// Marquee
-// ==========================
-
-function initMarquee() {
-    const track = document.getElementById("marqueeTrack");
-    if (!track) return;
-
-    const phrases = [
-        "مواد اولیه تازه",
-        "سرو سریع",
-        "پیگیری زنده سفارش",
-        "کیفیت بدون مصالحه",
-        "پرداخت امن"
-    ];
-
-    let html = "";
-    for (let rep = 0; rep < 2; rep++) {
-        phrases.forEach(function (text) {
-            html += `<span>${text}<span class="sep">✦</span></span>`;
-        });
-    }
-    track.innerHTML = html;
-}
 
 
 // ==========================
@@ -1563,6 +1601,48 @@ function applySeatSelectionUI() {
     if (seatMsg) seatMsg.classList.remove("show");
 
     renderCart(); // refresh the order button / seat-required message state
+}
+
+// بعد از رفرش، نگه‌داشتن میز روی سرور دوباره تمدید می‌شود. اگر میز در این
+// فاصله توسط کس دیگری گرفته شده باشد، انتخاب پاک می‌شود تا خطای بعدی ندهد.
+async function renewSeatHold() {
+    if (!selectedSeat) return;
+    const table = selectedSeat.tableIndex;
+    const chairs = (selectedSeat.chairIds || []).slice();
+    if (table === null || table === undefined || chairs.length === 0) return;
+
+    try {
+        const response = await fetch("/api/seats/reserve/", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrftoken,
+                "X-Client-Id": getClientId()
+            },
+            body: JSON.stringify({
+                client_id: getClientId(),
+                table: table,
+                seats: chairs,
+                minutes: 5
+            })
+        });
+        if (response.ok) return;
+
+        const data = await response.json().catch(function () { return {}; });
+        const code = data && data.code;
+        if (code === "seat_taken" || code === "seat_invalid" || code === "seat_table_mismatch") {
+            selectedSeat = null;
+            try { sessionStorage.removeItem("selectedSeat"); } catch (e) { /* ignore */ }
+            const label = document.getElementById("seatPillLabel");
+            const pill = document.getElementById("seatPillBtn");
+            if (label) label.textContent = "انتخاب میز";
+            if (pill) pill.classList.remove("chosen");
+            renderCart();
+            showToast("میز قبلی آزاد شد؛ لطفاً میز را دوباره انتخاب کن.", true);
+        }
+    } catch (e) {
+        // خطای شبکه نباید تجربهٔ رفرش را خراب کند؛ میز محلی می‌ماند.
+    }
 }
 
 

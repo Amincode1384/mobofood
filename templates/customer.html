@@ -4,7 +4,7 @@
     <meta name="csrf-token" content="{{ csrf_token }}">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LUMEN — منوی هوشمند</title>
+<title>Robo_food — منوی هوشمند</title>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@100..900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
@@ -87,13 +87,17 @@ button{font-family:inherit;cursor:pointer;}
 
 .loader-pct{position:absolute;bottom:-4px;left:50%;transform:translateX(-50%);font-family:'JetBrains Mono',monospace;font-size:.78rem;color:var(--gold-2);letter-spacing:.04em;}
 
-.loader-word{display:flex;gap:2px;font-weight:800;font-size:clamp(1.2rem,5vw,1.5rem);letter-spacing:.1em;}
+.loader-word{display:flex;justify-content:center;gap:2px;font-weight:800;font-size:clamp(1.2rem,5vw,1.5rem);letter-spacing:.1em;direction:ltr;unicode-bidi:isolate;}
 .loader-word span{display:inline-block;opacity:0;transform:translateY(16px) rotateX(60deg);animation:letterIn .6s var(--ease) forwards;color:var(--text);text-shadow:0 0 18px rgba(201,162,39,.35);}
 .loader-word span:nth-child(1){animation-delay:.05s;}
 .loader-word span:nth-child(2){animation-delay:.12s;}
 .loader-word span:nth-child(3){animation-delay:.19s;}
 .loader-word span:nth-child(4){animation-delay:.26s;}
-.loader-word span:nth-child(5){animation-delay:.33s;color:var(--gold-2);}
+.loader-word span:nth-child(5){animation-delay:.33s;}
+.loader-word span:nth-child(6){animation-delay:.40s;}
+.loader-word span:nth-child(7){animation-delay:.47s;}
+.loader-word span:nth-child(8){animation-delay:.54s;}
+.loader-word span:nth-child(9){animation-delay:.61s;color:var(--gold-2);}
 @keyframes letterIn{to{opacity:1;transform:translateY(0) rotateX(0);}}
 
 .loader-tag{font-size:.76rem;color:var(--text-faint);letter-spacing:.05em;opacity:0;animation:fadeUp .9s var(--ease) .5s forwards;text-align:center;}
@@ -162,13 +166,6 @@ button{font-family:inherit;cursor:pointer;}
 .seat-pill.chosen{border-color:var(--gold);color:var(--gold-2);}
 
 .thin-divider{height:1px;background:linear-gradient(90deg, transparent, var(--line) 20%, var(--line) 80%, transparent);}
-
-/* =========================== MARQUEE =========================== */
-.marquee-band{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0;overflow:hidden;background:rgba(247,245,240,.015);margin-top:18px;}
-.marquee-track{display:flex;width:max-content;animation:scrollX 34s linear infinite;}
-.marquee-track span{display:flex;align-items:center;white-space:nowrap;font-weight:700;font-size:.92rem;color:var(--text-faint);letter-spacing:.02em;}
-.marquee-track .sep{color:var(--gold);margin:0 22px;font-size:.7rem;}
-@keyframes scrollX{from{transform:translateX(0);}to{transform:translateX(-50%);}}
 
 /* =========================== COMPACT HIGHLIGHTS (moved below menu) =========================== */
 .bento-section{padding:clamp(30px,5vw,50px) clamp(14px,4vw,22px) 40px;}
@@ -557,7 +554,7 @@ button{font-family:inherit;cursor:pointer;}
   </div>
 
   <div class="loader-word">
-    <span>L</span><span>U</span><span>M</span><span>E</span><span>N</span>
+    <span>R</span><span>o</span><span>b</span><span>o</span><span>_</span><span>f</span><span>o</span><span>o</span><span>d</span>
   </div>
   <div class="loader-tag">تجربه‌ی سفارش نسل بعد</div>
 
@@ -577,7 +574,7 @@ button{font-family:inherit;cursor:pointer;}
         <div class="auth-cube__face auth-cube__face--bottom"></div>
       </div>
     </div>
-    <h3>خوش اومدی به LUMEN</h3>
+    <h3>خوش اومدی به Robo_food</h3>
     <p class="auth-sub">قبل از ورود به منو، اسمت رو بهمون بگو</p>
 
     <form id="authForm">
@@ -601,7 +598,7 @@ button{font-family:inherit;cursor:pointer;}
 
 <!-- NAVBAR -->
 <nav class="navbar glass">
-  <div class="brand"><span class="brand-mark"></span> LUMEN</div>
+  <div class="brand"><span class="brand-mark"></span> Robo_food</div>
   <div class="nav-links">
     <a href="#menu">منو</a>
     <a href="#highlights">ویژگی‌ها</a>
@@ -619,10 +616,6 @@ button{font-family:inherit;cursor:pointer;}
 
 <div class="thin-divider container"></div>
 
-<div class="marquee-band">
-  <div class="marquee-track" id="marqueeTrack"></div>
-</div>
-
 <!-- MENU — moved right up top so the customer reaches it fast -->
 <main id="menu">
   <section class="control-section container">
@@ -638,7 +631,7 @@ button{font-family:inherit;cursor:pointer;}
 
 <!-- Lightweight highlights strip, now secondary and out of the way -->
 <section class="bento-section container" id="highlights">
-  <div class="section-head"><span class="kicker">چرا LUMEN</span><h2>استانداردی که همه‌جای دنیا یکیه</h2></div>
+  <div class="section-head"><span class="kicker">چرا Robo_food</span><h2>استانداردی که همه‌جای دنیا یکیه</h2></div>
   <div class="bento-grid">
     <div class="bento-tile glass a-gold"><div><div class="t-icon"><i class="bi bi-lightning-charge-fill"></i></div><h3>سرو سریع</h3><p>میانگین ۹ دقیقه تا سر میز</p></div></div>
     <div class="bento-tile glass a-teal"><div class="t-icon"><i class="bi bi-star-fill"></i></div><div class="t-stat">4.9<small>امتیاز مشتریان</small></div></div>
@@ -650,7 +643,7 @@ button{font-family:inherit;cursor:pointer;}
 <footer class="site-footer" id="contact">
   <div class="container">
     <div class="footer-top">
-      <div class="footer-brand">LUMEN<span class="dot">.</span></div>
+      <div class="footer-brand">Robo_food<span class="dot">.</span></div>
       <div class="footer-links">
         <div><h5>ارتباط</h5><a href="tel:+98"><i class="bi bi-telephone"></i> 0913</a><p><i class="bi bi-geo-alt"></i> آدرس شعبه: ساختمان دانشگاه یزد</p></div>
         <div><h5>ساعات کاری</h5><p>هر روز تا بوق سگ</p></div>
@@ -658,7 +651,7 @@ button{font-family:inherit;cursor:pointer;}
       </div>
     </div>
     <div class="footer-bottom">
-      <span>© LUMEN — تجربه‌ی سفارش هوشمند</span>
+      <span>© Robo_food — تجربه‌ی سفارش هوشمند</span>
       <span>طراحی‌شده برای مقیاس جهانی، ۲۰۲۶</span>
     </div>
   </div>
@@ -778,6 +771,6 @@ button{font-family:inherit;cursor:pointer;}
 <div class="toast" id="toast"><i class="bi bi-check-circle-fill" id="toastIcon"></i><span id="toastMsg"></span></div>
 
 {{ table_numbers|json_script:"floor-table-numbers" }}
-<script src="../static/js/customer.js?v=20261210"></script>
+<script src="../static/js/customer.js?v=20261215"></script>
 </body>
 </html>
