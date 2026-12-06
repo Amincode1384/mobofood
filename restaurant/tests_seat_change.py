@@ -334,6 +334,22 @@ class SeatChangeTests(TestCase):
         )
         self.assertEqual(resp3.status_code, 200, resp3.content)
 
+    def test_seats_status_reports_table_countdown(self):
+        # زمان سنج رزرو باید برای کارت همان میز برگردد (نه میزهای دیگر)
+        resp = Client().post(
+            "/api/seats/reserve/",
+            data=json.dumps({"client_id": "client-timer", "seats": ["1-top"], "table": 1}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+        data = Client().get("/api/seats/status/").json()
+        self.assertIn("timers", data)
+        self.assertIn("1", data["timers"])
+        self.assertGreater(data["timers"]["1"], 0)
+        self.assertLessEqual(data["timers"]["1"], 300)
+        self.assertNotIn("2", data["timers"])
+
     def test_change_requires_tracking_token(self):
         order_id, _token = self.place_order(table=3, seats=["3-top"])
 

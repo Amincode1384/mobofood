@@ -1083,6 +1083,12 @@ let pendingTableNumber = null;   // شماره میز انتخاب‌شده در
 let pendingChairIds = [];         // کلیدهای صندلی انتخاب‌شده، مثلاً ["1-top","1-right"]
 let occupiedChairs = new Set();   // از بک‌اند پر می‌شود (مثلاً ["1-top","1-right"])
 
+// ---- شمارش معکوس رزرو (کادر مربع داخل کارت میز) ----
+let tableTimers = {};            // ثانیهٔ باقی‌ماندهٔ هر میز، از سرور
+let tableDeadlines = {};         // زمان دقیق آزادشدن هر میز (میلی‌ثانیه)
+let timerIntervalId = null;
+let refreshExpiredInFlight = false;
+
 // کش عناصر DOM
 let tableCardElements = {};
 let chairElements = {};
@@ -1102,10 +1108,81 @@ async function fetchSeatOccupancy() {
         if (!res.ok) throw new Error("bad response");
         const data = await res.json();
         occupiedChairs = new Set(data.occupied || []);
+
+        // زمان باقی‌مانده را به یک deadline تبدیل می‌کنیم تا شمارش
+        // معکوس بین دو درخواست هم روان ادامه پیدا کند.
+        tableTimers = data.timers || {};
+        tableDeadlines = {};
+        const nowMs = Date.now();
+        Object.keys(tableTimers).forEach(function (n) {
+            const seconds = Number(tableTimers[n]);
+            if (seconds > 0) tableDeadlines[n] = nowMs + seconds * 1000;
+        });
+        renderTableTimers();
     } catch (e) {
         console.error("Seat status fetch failed:", e);
         occupiedChairs = new Set(); // fail open
+        tableDeadlines = {};
+        renderTableTimers();
     }
+}
+
+// قالب «دقیقه:ثانیه» برای شمارش معکوس
+function formatTimerText(remainingSeconds) {
+    const total = Math.max(0, Math.floor(remainingSeconds));
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    return minutes + ":" + (seconds < 10 ? "0" + seconds : String(seconds));
+}
+
+// کادر مربع شمارش معکوس هر میز را روی کارت‌ها به‌روز کن
+function renderTableTimers() {
+    const nowMs = Date.now();
+    let expired = false;
+
+    Object.keys(tableCardElements).forEach(function (n) {
+        const card = tableCardElements[n];
+        const box = card ? card.querySelector(".seat-table-timer") : null;
+        if (!box) return;
+
+        const deadline = tableDeadlines[n];
+        if (!deadline) {
+            box.hidden = true;
+            box.textContent = "";
+            box.classList.remove("expiring");
+            return;
+        }
+
+        const remaining = Math.ceil((deadline - nowMs) / 1000);
+        if (remaining <= 0) {
+            box.hidden = true;
+            box.textContent = "";
+            box.classList.remove("expiring");
+            delete tableDeadlines[n];
+            expired = true;
+            return;
+        }
+
+        box.hidden = false;
+        box.textContent = formatTimerText(remaining);
+        box.classList.toggle("expiring", remaining <= 30);
+    });
+
+    // رزروی تمام شد → وضعیت اشغال صندلی‌ها هم تازه شود
+    if (expired && !refreshExpiredInFlight) {
+        refreshExpiredInFlight = true;
+        (async function () {
+            await fetchSeatOccupancy();
+            if (pendingTableNumber !== null) updateChairState(pendingTableNumber);
+            refreshExpiredInFlight = false;
+        })();
+    }
+}
+
+// هر ثانیه شمارش معکوس را به‌روز کن (یک‌بار در کل صفحه)
+function startTableTimerTicker() {
+    if (timerIntervalId !== null) return;
+    timerIntervalId = setInterval(renderTableTimers, 1000);
 }
 
 // مرحله ۱: ساخت کارت‌های میز (شبکه ۲×۲)
@@ -1122,6 +1199,7 @@ function buildTableCards() {
         card.dataset.tableIndex = table.number;
 
         card.innerHTML = `
+            <div class="seat-table-timer" hidden></div>
             <div class="seat-table-icon"><i class="bi bi-table"></i></div>
             <div class="seat-table-number">${table.number}</div>
             <div class="seat-table-label-small">میز ${table.number} — ۴ صندلی</div>
@@ -1134,6 +1212,8 @@ function buildTableCards() {
         tableCardElements[table.number] = card;
         grid.appendChild(card);
     });
+
+    renderTableTimers();
 }
 
 // کاربر میز را انتخاب کرد — به مرحله ۲ برو
@@ -1374,6 +1454,7 @@ function initSeatPicker() {
 
     // ساخت کارت‌های میز ۴ تایی (مرحله ۱)
     buildTableCards();
+    startTableTimerTicker();
 }
 
 async function openSeatModal(options) {

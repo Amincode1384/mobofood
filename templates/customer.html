@@ -407,6 +407,21 @@ button{font-family:inherit;cursor:pointer;}
   font-size:.6rem;font-weight:700;padding:3px 7px;border-radius:8px;
 }
 
+/* کادر مربع شمارش معکوس رزرو، داخل کارت میز */
+.seat-table-card .seat-table-timer{
+  position:absolute;top:8px;left:8px;width:42px;height:42px;border-radius:10px;
+  display:flex;align-items:center;justify-content:center;
+  background:rgba(194,73,91,.16);border:1px solid rgba(194,73,91,.55);
+  color:#ff9aa5;font-family:'JetBrains Mono',monospace;font-size:.74rem;font-weight:700;
+  direction:ltr;letter-spacing:.02em;line-height:1;
+  box-shadow:0 2px 10px -4px rgba(194,73,91,.6);
+}
+.seat-table-card .seat-table-timer[hidden]{display:none;}
+.seat-table-card .seat-table-timer.expiring{
+  border-color:var(--rose);color:#fff;background:rgba(194,73,91,.35);
+  animation:pulseRing 1.4s ease-out infinite;
+}
+
 /* مرحله ۲: میز بزرگ + ۴ صندلی دورش */
 .chair-stage{
   position:relative;width:min(260px,88vw);height:min(220px,60vh);
@@ -764,6 +779,6 @@ button{font-family:inherit;cursor:pointer;}
 <div class="toast" id="toast"><i class="bi bi-check-circle-fill" id="toastIcon"></i><span id="toastMsg"></span></div>
 
 {{ table_numbers|json_script:"floor-table-numbers" }}
-<script src="../static/js/customer.js?v=20261208"></script>
+<script src="../static/js/customer.js?v=20261209"></script>
 </body>
 </html>

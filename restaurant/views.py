@@ -1649,6 +1649,21 @@ def get_seats_status(request):
     ).exclude(seats="").filter(created_at__gte=busy_cutoff)
 
     occupied = set()
+    now = timezone.now()
+    table_timers = {}  # {شمارهٔ میز: ثانیهٔ باقی‌مانده} برای شمارش معکوس کارت میز
+
+    def _bump_table_timer(table_no, seconds):
+        if table_no is None:
+            return
+        try:
+            seconds = int(seconds)
+        except (TypeError, ValueError):
+            return
+        if seconds <= 0:
+            return
+        key = str(table_no)
+        if seconds > table_timers.get(key, 0):
+            table_timers[key] = seconds
 
     for order in active_orders:
         try:
@@ -1663,6 +1678,10 @@ def get_seats_status(request):
         if t is not None:
             for d in SEAT_DIRECTIONS:
                 occupied.add(f"{t}-{d}")
+            _bump_table_timer(
+                t,
+                int((order.created_at + timedelta(minutes=10) - now).total_seconds()),
+            )
         else:
             for seat_key in order.seats.split(","):
                 seat_key = seat_key.strip()
@@ -1672,9 +1691,23 @@ def get_seats_status(request):
     # رزروهای موقت (۵/۱۰ دقیقه) هم صندلی را اشغال می‌کنند
     occupied.update(_reservation_occupied_seats())
 
+    # زمان باقی‌ماندهٔ هر میز تا آزادشدن (برای شمارش معکوس داخل کارت میز)
+    for reservation in SeatReservation.objects.filter(expires_at__gt=now):
+        remaining = int((reservation.expires_at - now).total_seconds())
+        for raw in (reservation.seats or "").split(","):
+            key = _normalize_seat_key(raw) or raw.strip()
+            if not key:
+                continue
+            try:
+                table_no = int(key.split("-")[0])
+            except (TypeError, ValueError):
+                table_no = None
+            _bump_table_timer(table_no, remaining)
+
     return JsonResponse(
         {
-            "occupied": sorted(occupied)
+            "occupied": sorted(occupied),
+            "timers": table_timers
         }
     )
 
