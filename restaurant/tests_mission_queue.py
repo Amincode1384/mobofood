@@ -54,8 +54,8 @@ class MissionQueueTests(TestCase):
 
     def test_03_enqueue_pending_scans_all_pending(self):
         make_mission(table="4")
-        make_mission(table="5")
-        make_mission(table="6", status=ms.STATUS_QUEUED)
+        make_mission(table="1")
+        make_mission(table="2", status=ms.STATUS_QUEUED)
         self.assertEqual(mission_queue.enqueue_pending(), 2)
         self.assertEqual(
             Mission.objects.filter(status=ms.STATUS_QUEUED).count(), 3
@@ -63,8 +63,8 @@ class MissionQueueTests(TestCase):
 
     def test_04_priority_and_fifo_order(self):
         low = make_mission(table="4", priority=0)
-        high = make_mission(table="5", priority=9)
-        mid = make_mission(table="6", priority=5)
+        high = make_mission(table="1", priority=9)
+        mid = make_mission(table="2", priority=5)
         for mission in (low, high, mid):
             mission_queue.enqueue(mission)
         claimed = [
@@ -85,7 +85,7 @@ class MissionQueueTests(TestCase):
 
     def test_06_second_worker_gets_next_mission_or_none(self):
         first = make_mission(table="4")
-        second = make_mission(table="5")
+        second = make_mission(table="1")
         mission_queue.enqueue(first)
         mission_queue.enqueue(second)
         self.assertEqual(mission_queue.claim_next().pk, first.pk)
@@ -128,7 +128,7 @@ class MissionQueueTests(TestCase):
 
     def test_10_missions_survive_worker_restart(self):
         first = make_mission(table="4")
-        second = make_mission(table="5")
+        second = make_mission(table="1")
         mission_queue.enqueue(first)
         mission_queue.enqueue(second)
         # A "restart" creates no in-memory queue: only the DB holds the state.

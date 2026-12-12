@@ -179,7 +179,7 @@ class OrderPrepTimeTests(CookingTestBase):
             cooking_minutes=minutes,
         )
 
-    def place_order(self, items, table=5, seat="T05-top"):
+    def place_order(self, items, table=1, seat="T1-top"):
         """items: لیستی از (Food, quantity). میز/صندلی باید آزاد باشد."""
         payload = {
             "table": table,
@@ -217,7 +217,7 @@ class OrderPrepTimeTests(CookingTestBase):
 
         # سفارش جدید (روی میز دیگر، چون صندلی میز قبل اشغال است) از مقدار
         # فعلی منو استفاده می‌کند.
-        second_response = self.place_order([(kabab, 1)], table=6, seat="T06-top")
+        second_response = self.place_order([(kabab, 1)], table=2, seat="T2-top")
         self.assertEqual(second_response.status_code, 200, second_response.content)
         second = second_response.json()["order_id"]
         self.assertEqual(OrderItem.objects.get(order_id=second).cooking_minutes, 15)
@@ -250,7 +250,7 @@ class OrderPrepTimeTests(CookingTestBase):
     def test_food_without_prep_time_blocks_accept_with_clear_error(self):
         # سفارش تازه خودکار وارد آماده‌سازی می‌شود؛ برای تست اعتبارسنجی
         # accept یک سفارش در وضعیت «جدید» (مثل دادهٔ قدیمی) می‌سازیم.
-        order = Order.objects.create(table="8", total=1000, status="new")
+        order = Order.objects.create(table="4", total=1000, status="new")
         OrderItem.objects.create(
             order=order, name="پاستا", quantity=1, price=1000, cooking_minutes=0
         )

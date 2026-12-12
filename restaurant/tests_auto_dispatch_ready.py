@@ -83,8 +83,9 @@ class AutoDispatchReadyTests(TestCase):
         order.refresh_from_db()
         self.assertEqual(order.status, "sent")
         self.assertIsNone(order.auto_send_at)
+        # فرمان واقعاً ارسال شد؛ «در حال حرکت» فقط با گزارش ربات ثبت می‌شود.
         self.assertTrue(
-            Mission.objects.filter(order=order, status=Mission.STATUS_IN_PROGRESS).exists()
+            Mission.objects.filter(order=order, status=Mission.STATUS_ASSIGNED).exists()
         )
 
     def test_ready_with_pending_dispatch_does_not_double_schedule(self):

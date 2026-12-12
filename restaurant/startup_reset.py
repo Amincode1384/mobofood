@@ -38,6 +38,14 @@ def reset_operational_state():
     if _is_test_run():
         return None
 
+    # با STARTUP_RESET_ORDERS=0 وضعیت عملیاتی بین ری‌استارت‌ها حفظ می‌شود؛
+    # لازم برای آزمون «مأموریت فعال بعد از ری‌استارت Backend».
+    from django.conf import settings
+
+    if not getattr(settings, "STARTUP_RESET_ORDERS", True):
+        logger.info("startup reset disabled by settings.STARTUP_RESET_ORDERS")
+        return None
+
     # import داخل تابع: قبل از آماده شدن app registry قابل import نیست.
     from django.db import DatabaseError, transaction
 

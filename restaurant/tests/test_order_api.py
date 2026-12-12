@@ -20,14 +20,14 @@ class CreateOrderTableTests(TestCase):
         return {
             "table": table,
             "foods": [{"id": self.food.id, "qty": 1}],
-            "seats": seats or ["T05-top"],
+            "seats": seats or ["T1-top"],
             "idempotency_key": uuid.uuid4().hex,
         }
 
     def test_valid_table_creates_order(self):
         res = self.client.post(
             "/api/create_order/",
-            data=self._payload(5),
+            data=self._payload(1),
             content_type="application/json",
         )
         self.assertEqual(res.status_code, 200, res.content)
@@ -74,11 +74,11 @@ class OrderResponseContractTests(TestCase):
             category=cat, name="پیتزا", price=120000, stock=10
         )
 
-    def _payload(self, table=6, seats=None):
+    def _payload(self, table=2, seats=None):
         return {
             "table": table,
             "foods": [{"id": self.food.id, "qty": 1}],
-            "seats": seats or ["T06-top"],
+            "seats": seats or ["T2-top"],
             "idempotency_key": uuid.uuid4().hex,
         }
 
@@ -95,13 +95,13 @@ class OrderResponseContractTests(TestCase):
 
         # شناسه باید به همان سفارش واقعی در دیتابیس اشاره کند
         order = Order.objects.get(id=body["order_id"])
-        self.assertEqual(order.table, "6")
+        self.assertEqual(order.table, "2")
         # سفارش تازه بدون تأیید آشپزخانه وارد آماده‌سازی می‌شود.
         self.assertEqual(order.status, "cooking")
         self.assertIsNotNone(order.cooking_started_at)
         self.assertIsNotNone(order.eta_at)
         self.assertEqual(order.items.count(), 1)
-        self.assertEqual(order.seats, "T06-top")
+        self.assertEqual(order.seats, "T2-top")
 
     def test_second_logical_order_for_same_seat_rejected(self):
         # دو عملیات *متفاوت* (کلیدهای متفاوت) روی یک صندلی → دومی 409
@@ -115,7 +115,7 @@ class OrderResponseContractTests(TestCase):
         )
         self.assertEqual(second.status_code, 409)
         self.assertFalse(second.json().get("success"))
-        self.assertEqual(Order.objects.filter(seats="T06-top").count(), 1)
+        self.assertEqual(Order.objects.filter(seats="T2-top").count(), 1)
 
     def test_error_response_never_reports_success(self):
         payload = self._payload(table=0)  # outside 1..64 -> real validation error
@@ -138,11 +138,11 @@ class OrderIdempotencyTests(TestCase):
             category=cat, name="کوکو", price=90000, stock=50
         )
 
-    def _payload(self, key, seats=None, qty=1, table=7):
+    def _payload(self, key, seats=None, qty=1, table=3):
         return {
             "table": table,
             "foods": [{"id": self.food.id, "qty": qty}],
-            "seats": seats or ["T07-top"],
+            "seats": seats or ["T03-top"],
             "idempotency_key": key,
         }
 
@@ -185,10 +185,10 @@ class OrderIdempotencyTests(TestCase):
 
     def test_same_key_different_payload_rejected(self):
         key = uuid.uuid4().hex
-        first = self._post(self._payload(key, seats=["T07-top"], qty=1))
+        first = self._post(self._payload(key, seats=["T03-top"], qty=1))
         self.assertEqual(first.status_code, 200, first.content)
 
-        conflict = self._post(self._payload(key, seats=["T07-right"], qty=3))
+        conflict = self._post(self._payload(key, seats=["T03-right"], qty=3))
         self.assertEqual(conflict.status_code, 409)
         self.assertEqual(conflict.json().get("code"), "idempotency_key_conflict")
         self.assertEqual(Order.objects.count(), 1)
@@ -204,8 +204,11 @@ class OrderIdempotencyTests(TestCase):
         self.assertEqual(Order.objects.count(), 0)
 
     def test_new_key_creates_new_order(self):
-        first = self._post(self._payload(uuid.uuid4().hex, seats=["T07-top"]))
-        second = self._post(self._payload(uuid.uuid4().hex, seats=["T07-right"]))
+        # روی هر میز فقط یک سفارش فعال مجاز است → میز دوم جداگانه انتخاب می‌شود.
+        first = self._post(self._payload(uuid.uuid4().hex, seats=["T03-top"]))
+        second = self._post(
+            self._payload(uuid.uuid4().hex, seats=["T04-top"], table=4)
+        )
 
         self.assertEqual(first.status_code, 200, first.content)
         self.assertEqual(second.status_code, 200, second.content)
@@ -263,7 +266,7 @@ class OrderIdempotencyConcurrencyTests(TransactionTestCase):
             from django.db import connection
             client = Client(enforce_csrf_checks=False)
             payload = {
-                "table": 8,
+                "table": 4,
                 "foods": [{"id": self.food.id, "qty": 1}],
                 "seats": [seat],
                 "idempotency_key": key,
@@ -282,8 +285,8 @@ class OrderIdempotencyConcurrencyTests(TransactionTestCase):
                 connection.close()
 
         threads = [
-            threading.Thread(target=worker, args=("T08-top",)),
-            threading.Thread(target=worker, args=("T08-right",)),
+            threading.Thread(target=worker, args=("T4-top",)),
+            threading.Thread(target=worker, args=("T4-right",)),
         ]
         for t in threads:
             t.start()

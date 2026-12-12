@@ -144,7 +144,7 @@ class LateReportTests(TestCase):
     def tearDown(self):
         set_robot_transport(None)
 
-    def _mission_timed_out_by_sweep(self, table="7"):
+    def _mission_timed_out_by_sweep(self, table="3"):
         """مأموریت واقعی که از مسیر صف ارسال و سپس timeout شده است."""
         mission = make_mission(table=table)
         mission_queue.run_once(transport=self.transport)
@@ -180,7 +180,7 @@ class LateReportTests(TestCase):
 
     @override_settings(ROBOT_API_TOKEN=WS_TOKEN)
     def test_late_report_after_timeout_resolves_mission(self):
-        mission = self._mission_timed_out_by_sweep(table="8")
+        mission = self._mission_timed_out_by_sweep(table="4")
         command_id = mission.last_command_id
         self.assertTrue(command_id)
 
@@ -206,7 +206,7 @@ class LateReportTests(TestCase):
 
     @override_settings(ROBOT_API_TOKEN=WS_TOKEN)
     def test_late_report_with_wrong_command_id_is_rejected(self):
-        mission = self._mission_timed_out_by_sweep(table="9")
+        mission = self._mission_timed_out_by_sweep(table="4")
         response = self._report(
             command_id="11111111-2222-3333-4444-555555555555",
             status="completed",

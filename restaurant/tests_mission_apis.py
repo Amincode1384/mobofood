@@ -19,8 +19,8 @@ class MissionCodeGenerationTests(TestCase):
     """تست تولید خودکار mission_code به فرمت MSN-XXXXXX."""
 
     def test_mission_code_format(self):
-        order = Order.objects.create(table="5", total=100, status="ready")
-        m = Mission.objects.create(order=order, destination_table="5")
+        order = Order.objects.create(table="1", total=100, status="ready")
+        m = Mission.objects.create(order=order, destination_table="1")
         self.assertTrue(m.mission_code.startswith("MSN-"), m.mission_code)
         self.assertEqual(len(m.mission_code), 10, m.mission_code)
         num_part = m.mission_code.split("-")[1]
@@ -44,8 +44,8 @@ class MissionCodeGenerationTests(TestCase):
             self.assertEqual(m.mission_code, expected, f"Expected {expected}, got {m.mission_code}")
 
     def test_mission_uid_is_uuid(self):
-        order = Order.objects.create(table="5", total=100, status="ready")
-        m = Mission.objects.create(order=order, destination_table="5")
+        order = Order.objects.create(table="1", total=100, status="ready")
+        m = Mission.objects.create(order=order, destination_table="1")
         uuid_str = str(m.mission_uid)
         self.assertEqual(len(uuid_str), 36, uuid_str)
         self.assertEqual(uuid_str.count("-"), 4, uuid_str)
@@ -84,8 +84,8 @@ class MissionUniquenessTests(TestCase):
             )
 
     def test_mission_code_and_uid_both_populated(self):
-        order = Order.objects.create(table="5", total=100, status="ready")
-        m = Mission.objects.create(order=order, destination_table="5")
+        order = Order.objects.create(table="1", total=100, status="ready")
+        m = Mission.objects.create(order=order, destination_table="1")
         self.assertIsNotNone(m.mission_uid)
         self.assertIsNotNone(m.mission_code)
         self.assertNotEqual(m.mission_code, str(m.mission_uid))
@@ -101,10 +101,10 @@ class MissionListApiTests(TestCase):
         self.orders = []
         self.missions = []
         for i in range(3):
-            order = Order.objects.create(table=str(5 + i), total=100, status="ready")
+            order = Order.objects.create(table=str(2 + i), total=100, status="ready")
             self.orders.append(order)
             self.missions.append(
-                Mission.objects.create(order=order, destination_table=str(5 + i))
+                Mission.objects.create(order=order, destination_table=str(2 + i))
             )
 
     def test_list_missions_returns_count(self):
@@ -132,10 +132,10 @@ class MissionListApiTests(TestCase):
         self.assertEqual(data["missions"][0]["mission_code"], self.missions[0].mission_code)
 
     def test_filter_by_table(self):
-        resp = self.client.get("/api/missions/?table=5")
+        resp = self.client.get("/api/missions/?table=2")
         data = resp.json()
         self.assertEqual(data["count"], 1)
-        self.assertEqual(data["missions"][0]["destination_table"], "5")
+        self.assertEqual(data["missions"][0]["destination_table"], "2")
 
     def test_filter_by_q_search_code(self):
         code = self.missions[1].mission_code
@@ -167,8 +167,8 @@ class MissionDetailApiTests(TestCase):
         self.client = _staff_client()
         Mission.objects.all().delete()
         Order.objects.all().delete()
-        self.order = Order.objects.create(table="7", total=200, status="ready")
-        self.mission = Mission.objects.create(order=self.order, destination_table="7")
+        self.order = Order.objects.create(table="3", total=200, status="ready")
+        self.mission = Mission.objects.create(order=self.order, destination_table="3")
 
     def test_detail_returns_mission(self):
         resp = self.client.get(f"/api/missions/{self.mission.mission_uid}/")
@@ -177,7 +177,7 @@ class MissionDetailApiTests(TestCase):
         self.assertTrue(data["success"])
         self.assertEqual(data["mission"]["mission_code"], self.mission.mission_code)
         self.assertEqual(data["mission"]["status"], Mission.STATUS_PENDING)
-        self.assertEqual(data["mission"]["destination_table"], "7")
+        self.assertEqual(data["mission"]["destination_table"], "3")
         self.assertEqual(data["mission"]["order_id"], self.order.id)
 
     def test_detail_includes_order_info(self):
@@ -185,7 +185,7 @@ class MissionDetailApiTests(TestCase):
         data = resp.json()
         self.assertIn("order", data["mission"])
         self.assertEqual(data["mission"]["order"]["id"], self.order.id)
-        self.assertEqual(data["mission"]["order"]["table"], "7")
+        self.assertEqual(data["mission"]["order"]["table"], "3")
 
     def test_detail_not_found(self):
         fake_uid = "00000000-0000-0000-0000-000000000001"
@@ -207,10 +207,14 @@ class MissionStatusUpdateApiTests(TestCase):
         self.client = _staff_client()
         Mission.objects.all().delete()
         Order.objects.all().delete()
-        self.order = Order.objects.create(table="9", total=300, status="ready")
-        self.mission = Mission.objects.create(order=self.order, destination_table="9")
+        self.order = Order.objects.create(table="4", total=300, status="ready")
+        self.mission = Mission.objects.create(order=self.order, destination_table="4")
 
     def test_update_to_assigned(self):
+        # چرخهٔ سخت‌گیرانه: تخصیص فقط برای مأموریت صف‌شده مجاز است.
+        from restaurant import mission_queue
+
+        mission_queue.enqueue(self.mission)
         resp = self.client.post(
             f"/api/missions/{self.mission.mission_uid}/status/",
             {"status": Mission.STATUS_ASSIGNED, "robot_id": "RB-101"},
@@ -223,6 +227,13 @@ class MissionStatusUpdateApiTests(TestCase):
         self.assertEqual(data["mission_code"], self.mission.mission_code)
 
     def test_update_to_in_progress(self):
+        # pending → queued → assigned → in_progress؛ پرش از pending ممنوع.
+        from restaurant import mission_queue
+
+        mission_queue.enqueue(self.mission)
+        self.mission.refresh_from_db()
+        self.mission.status = Mission.STATUS_ASSIGNED
+        self.mission.save(update_fields=["status"])
         resp = self.client.post(
             f"/api/missions/{self.mission.mission_uid}/status/",
             {"status": Mission.STATUS_IN_PROGRESS},
@@ -234,6 +245,9 @@ class MissionStatusUpdateApiTests(TestCase):
         self.assertIsNotNone(self.mission.started_at)
 
     def test_update_to_completed_sets_completed_at(self):
+        # completed فقط از in_progress معتبر است.
+        self.mission.status = Mission.STATUS_IN_PROGRESS
+        self.mission.save(update_fields=["status"])
         resp = self.client.post(
             f"/api/missions/{self.mission.mission_uid}/status/",
             {"status": Mission.STATUS_COMPLETED},
@@ -281,7 +295,7 @@ class SendOrderUpdatesMissionTests(TestCase):
         Mission.objects.all().delete()
         Order.objects.all().delete()
 
-    def test_send_order_sets_mission_in_progress(self):
+    def test_send_order_marks_mission_assigned(self):
         order = Order.objects.create(table="3", total=150, status="ready")
         mission = Mission.objects.create(order=order, destination_table="3")
         self.assertEqual(mission.status, Mission.STATUS_PENDING)
@@ -295,8 +309,11 @@ class SendOrderUpdatesMissionTests(TestCase):
         mission.refresh_from_db()
         order.refresh_from_db()
         self.assertEqual(order.status, "sent")
-        self.assertEqual(mission.status, Mission.STATUS_IN_PROGRESS)
-        self.assertIsNotNone(mission.started_at)
+        # فرمان تحویل شد؛ «در حال حرکت» فقط با گزارش ربات ثبت می‌شود.
+        self.assertEqual(mission.status, Mission.STATUS_ASSIGNED)
+        self.assertEqual(mission.ack_status, "acknowledged")
+        self.assertIsNone(mission.started_at)
+        self.assertEqual(data.get("destination_id"), "TABLE_03")
         self.assertEqual(data.get("mission_code"), mission.mission_code)
 
     def test_send_order_without_mission_does_not_crash(self):
@@ -307,8 +324,8 @@ class SendOrderUpdatesMissionTests(TestCase):
         self.assertEqual(order.status, "sent")
 
     def test_send_order_response_includes_mission_code(self):
-        order = Order.objects.create(table="5", total=200, status="ready")
-        mission = Mission.objects.create(order=order, destination_table="5")
+        order = Order.objects.create(table="1", total=200, status="ready")
+        mission = Mission.objects.create(order=order, destination_table="1")
         resp = self.client.post(f"/api/orders/{order.id}/send/")
         data = resp.json()
         self.assertEqual(data.get("mission_code"), mission.mission_code)
@@ -337,7 +354,7 @@ class ReadyOrderBroadcastsMissionUpdatedTests(TestCase):
         views_module.broadcast_order_event = capture
 
         try:
-            order = Order.objects.create(table="6", total=100, status="cooking")
+            order = Order.objects.create(table="2", total=100, status="cooking")
             resp = self.client.post(f"/api/orders/{order.id}/ready/")
             self.assertEqual(resp.status_code, 200, resp.content)
             data = resp.json()
@@ -368,7 +385,7 @@ class ReadyOrderBroadcastsMissionUpdatedTests(TestCase):
         views_module.broadcast_order_event = capture
 
         try:
-            order = Order.objects.create(table="7", total=100, status="cooking")
+            order = Order.objects.create(table="3", total=100, status="cooking")
             # اولی: ایجاد مأموریت
             self.client.post(f"/api/orders/{order.id}/ready/")
             mission = Mission.objects.get(order=order)
@@ -395,15 +412,15 @@ class SendOrderDispatchTests(TestCase):
         Order.objects.all().delete()
 
     def _create_mission(self, status):
-        order = Order.objects.create(table="10", total=100, status="ready")
+        order = Order.objects.create(table="4", total=100, status="ready")
         mission = Mission.objects.create(
             order=order,
-            destination_table="10",
+            destination_table="4",
             status=status,
         )
         return order, mission
 
-    def test_send_from_assigned_sets_mission_in_progress(self):
+    def test_send_from_assigned_keeps_mission_assigned(self):
         order, mission = self._create_mission(Mission.STATUS_ASSIGNED)
 
         resp = self.client.post(f"/api/orders/{order.id}/send/")
@@ -413,8 +430,10 @@ class SendOrderDispatchTests(TestCase):
         mission.refresh_from_db()
         order.refresh_from_db()
         self.assertEqual(order.status, "sent")
-        self.assertEqual(mission.status, Mission.STATUS_IN_PROGRESS)
-        self.assertIsNotNone(mission.started_at)
+        # فرمان تحویل شد؛ حرکت فقط با ack ربات «in_progress» می‌شود.
+        self.assertEqual(mission.status, Mission.STATUS_ASSIGNED)
+        self.assertIsNone(mission.started_at)
+        self.assertEqual(data.get("destination_id"), "TABLE_04")
         self.assertEqual(data.get("mission_code"), mission.mission_code)
 
     def test_send_from_pending_is_dispatched(self):
@@ -425,11 +444,11 @@ class SendOrderDispatchTests(TestCase):
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertTrue(resp.json().get("success"))
         mission.refresh_from_db()
-        self.assertEqual(mission.status, Mission.STATUS_IN_PROGRESS)
+        self.assertEqual(mission.status, Mission.STATUS_ASSIGNED)
 
     def test_send_without_mission_creates_one(self):
         # Old/partial data must not crash dispatch; a mission is created.
-        order = Order.objects.create(table="11", total=100, status="ready")
+        order = Order.objects.create(table="4", total=100, status="ready")
 
         resp = self.client.post(f"/api/orders/{order.id}/send/")
         self.assertEqual(resp.status_code, 200, resp.content)
@@ -440,7 +459,7 @@ class SendOrderDispatchTests(TestCase):
         order, mission = self._create_mission(Mission.STATUS_IN_PROGRESS)
 
         resp = self.client.post(f"/api/orders/{order.id}/send/")
-        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(resp.status_code, 409, resp.content)
         mission.refresh_from_db()
         self.assertEqual(mission.status, Mission.STATUS_IN_PROGRESS)
 
@@ -455,10 +474,10 @@ class CancelMissionApiTests(TestCase):
         self.fanout_calls = []
 
     def test_cancel_from_assigned(self):
-        order = Order.objects.create(table="12", total=100, status="ready")
+        order = Order.objects.create(table="4", total=100, status="ready")
         mission = Mission.objects.create(
             order=order,
-            destination_table="12",
+            destination_table="4",
             status=Mission.STATUS_ASSIGNED,
             robot_id="RB-101",
         )
@@ -478,10 +497,10 @@ class CancelMissionApiTests(TestCase):
         self.assertIsNotNone(mission.completed_at)
 
     def test_cancel_from_in_progress(self):
-        order = Order.objects.create(table="13", total=100, status="ready")
+        order = Order.objects.create(table="4", total=100, status="ready")
         mission = Mission.objects.create(
             order=order,
-            destination_table="13",
+            destination_table="4",
             status=Mission.STATUS_IN_PROGRESS,
         )
 
@@ -492,10 +511,10 @@ class CancelMissionApiTests(TestCase):
 
     def test_cancel_from_pending_allowed(self):
         # A pending (not yet claimed) mission can be cancelled by staff.
-        order = Order.objects.create(table="14", total=100, status="ready")
+        order = Order.objects.create(table="4", total=100, status="ready")
         mission = Mission.objects.create(
             order=order,
-            destination_table="14",
+            destination_table="4",
             status=Mission.STATUS_PENDING,
         )
 
@@ -506,10 +525,10 @@ class CancelMissionApiTests(TestCase):
         self.assertEqual(mission.status, Mission.STATUS_CANCELLED)
 
     def test_cancel_from_final_rejected(self):
-        order = Order.objects.create(table="15", total=100, status="ready")
+        order = Order.objects.create(table="4", total=100, status="ready")
         mission = Mission.objects.create(
             order=order,
-            destination_table="15",
+            destination_table="4",
             status=Mission.STATUS_COMPLETED,
         )
 
@@ -524,10 +543,10 @@ class CancelMissionApiTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
     def test_cancel_anonymous_rejected(self):
-        order = Order.objects.create(table="16", total=100, status="ready")
+        order = Order.objects.create(table="4", total=100, status="ready")
         mission = Mission.objects.create(
             order=order,
-            destination_table="16",
+            destination_table="4",
             status=Mission.STATUS_ASSIGNED,
         )
 
@@ -542,8 +561,8 @@ class MissionCodeImmutabilityTests(TestCase):
     def setUp(self):
         Mission.objects.all().delete()
         Order.objects.all().delete()
-        self.order = Order.objects.create(table="8", total=100, status="ready")
-        self.mission = Mission.objects.create(order=self.order, destination_table="8")
+        self.order = Order.objects.create(table="4", total=100, status="ready")
+        self.mission = Mission.objects.create(order=self.order, destination_table="4")
         self.original_code = self.mission.mission_code
         self.original_uid = str(self.mission.mission_uid)
 

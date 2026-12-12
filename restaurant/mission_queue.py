@@ -124,6 +124,72 @@ def claim_next(*, worker_id=None, robot_id=None):
     return Mission.objects.get(pk=candidate.pk)
 
 
+def claim_mission(mission, *, robot_id=None):
+    """
+    یک مأموریت مشخص (queued) را انحصاری claim میکند و به assigned میبرد.
+
+    تفاوت با ``claim_next``: ترتیب صف نادیده گرفته نمیشود؛ فقط همان مأموریتی
+    claim میشود که فراخواننده درخواست کرده است (مسیر «ارسال سفارش» که باید
+    بیدرنگ فرمان همان میز را بفرستد).
+
+    Returns: Mission | None — None یعنی claim ممکن نبود (وضعیت عوض شده).
+    """
+    default_robot = str(_setting("MISSION_DEFAULT_ROBOT_ID", "") or "").strip()
+    with _CLAIM_LOCK, transaction.atomic():
+        fields = {
+            "status": ms.STATUS_ASSIGNED,
+            "last_attempt_at": timezone.now(),
+            "attempts": F("attempts") + 1,
+        }
+        chosen_robot = (robot_id or mission.robot_id or default_robot or "").strip()
+        if chosen_robot:
+            fields["robot_id"] = chosen_robot
+        updated = Mission.objects.filter(
+            pk=mission.pk, status=ms.STATUS_QUEUED
+        ).exclude(
+            cancel_status__in=["requested", "confirmed"]
+        ).update(**fields)
+        if not updated:
+            return None
+    return Mission.objects.get(pk=mission.pk)
+
+
+def start_mission(mission, *, robot_id=None, transport=None, worker_id="inline"):
+    """
+    مسیر کوتاه و کامل «مأموریت تازه → فرمان واقعی برای ربات».
+
+    pending → queued → assigned → dispatch (movement_command + transport).
+    هرگز in_progress را خودش نمینویسد؛ آن فقط با گزارش ربات ثبت میشود.
+
+    Returns: dict نتیجهٔ dispatch_mission
+    Raises: mission_dispatch.DispatchError (مأموریت در آن حالت failed ثبت شده)
+    """
+    from .mission_dispatch import DispatchError, dispatch_mission
+
+    if mission.status == ms.STATUS_PENDING:
+        enqueue(mission)
+        mission.refresh_from_db()
+
+    if mission.status == ms.STATUS_QUEUED:
+        claimed = claim_mission(mission, robot_id=robot_id)
+        if claimed is not None:
+            mission = claimed
+
+    if mission.status not in (
+        ms.STATUS_QUEUED, ms.STATUS_ASSIGNED,
+    ):
+        raise DispatchError(
+            f"مأموریت در وضعیت {mission.status!r} قابل ارسال نیست.",
+            code="mission_not_dispatchable", http_status=409,
+        )
+
+    return dispatch_mission(
+        mission_uid=mission.mission_uid,
+        robot_id=mission.robot_id or robot_id,
+        transport=transport,
+    )
+
+
 def mark_failed(mission, *, code, message, ack_status=None):
     """ثبت شکست مأموریت و خطای آن (fail-open در ثبت خطا).
 

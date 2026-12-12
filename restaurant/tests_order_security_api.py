@@ -39,7 +39,7 @@ class KitchenSecurityBase(TestCase):
             stock=100,
             cooking_minutes=5,
         )
-        self.order = Order.objects.create(table="9", total=100000, status="new")
+        self.order = Order.objects.create(table="4", total=100000, status="new")
         # تأیید سفارش بدون زمان آماده‌سازی رد می‌شود (بدون پیش‌فرض ۵ دقیقه)،
         # پس فیکسچر باید آیتم با زمان معتبر داشته باشد.
         OrderItem.objects.create(
@@ -285,9 +285,10 @@ class TamperingTests(KitchenSecurityBase):
         self.assertEqual(response.status_code, 404)
 
     def test_customer_tracking_token_is_not_a_kitchen_credential(self):
+        # table 4 توسط setUp همین کلاس اشغال است (یک سفارش فعال روی هر میز).
         payload = {
-            "table": 9,
-            "seats": ["T9-top"],
+            "table": 2,
+            "seats": ["T2-top"],
             "foods": [{"id": self.food.id, "qty": 1}],
             "idempotency_key": uuid.uuid4().hex,
         }
@@ -310,12 +311,14 @@ class TamperingTests(KitchenSecurityBase):
         # کارکنان هم نباید بتوانند شناسهٔ مشتری را جای مجوز بگذارند
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["code"], "customer_token_not_allowed")
-        self.assertEqual(self.status(order_id), "new")
+        # سفارش تازه خودکار وارد «در حال آماده‌سازی» می‌شود؛ مهم این است که
+        # با توکن مشتری به وضعیت دیگری تغییر نکرده باشد.
+        self.assertEqual(self.status(order_id), "cooking")
 
     def test_anonymous_with_tracking_token_cannot_change_status(self):
         payload = {
-            "table": 9,
-            "seats": ["T9-top"],
+            "table": 3,
+            "seats": ["T3-top"],
             "foods": [{"id": self.food.id, "qty": 1}],
             "idempotency_key": uuid.uuid4().hex,
         }
@@ -335,7 +338,9 @@ class TamperingTests(KitchenSecurityBase):
         )
 
         self.assertEqual(response.status_code, 403)
-        self.assertEqual(self.status(order_id), "new")
+        # سفارش تازه خودکار وارد «در حال آماده‌سازی» می‌شود؛ مهم این است که
+        # با توکن مشتری به وضعیت دیگری تغییر نکرده باشد.
+        self.assertEqual(self.status(order_id), "cooking")
 
     def test_payload_cannot_forge_other_fields(self):
         response = self.staff_client.post(
@@ -354,7 +359,7 @@ class TamperingTests(KitchenSecurityBase):
 
         order = Order.objects.get(id=self.order.id)
         self.assertEqual(order.status, "cooking")
-        self.assertEqual(order.table, "9")
+        self.assertEqual(order.table, "4")
         self.assertEqual(order.total, 100000)
 
 
@@ -363,8 +368,8 @@ class CustomerFlowsStillWorkTests(KitchenSecurityBase):
 
     def _create_order(self):
         payload = {
-            "table": 7,
-            "seats": ["T7-top"],
+            "table": 3,
+            "seats": ["T3-top"],
             "foods": [{"id": self.food.id, "qty": 2}],
             "idempotency_key": uuid.uuid4().hex,
         }
@@ -416,7 +421,7 @@ class CustomerFlowsStillWorkTests(KitchenSecurityBase):
 
     def test_customer_cannot_confirm_someone_elses_order(self):
         created = self._create_order().json()
-        other = Order.objects.create(table="8", total=1000, status="awaiting_confirmation")
+        other = Order.objects.create(table="4", total=1000, status="awaiting_confirmation")
 
         response = Client().post(
             f"/api/orders/{other.id}/confirm/",

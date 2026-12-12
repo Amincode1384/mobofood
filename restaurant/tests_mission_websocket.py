@@ -144,12 +144,20 @@ class RobotConsumerWebsocketE2ETests(TestCase):
 class MissionStatusTransitionTests(TestCase):
     """Unit coverage for the single source of truth for mission status rules."""
 
-    def test_pending_may_transition_to_any_active_status(self):
-        for target in (
-            ms.STATUS_QUEUED, ms.STATUS_ASSIGNED, ms.STATUS_IN_PROGRESS,
-            ms.STATUS_COMPLETED, ms.STATUS_CANCELLED,
+    def test_pending_only_goes_to_queue(self):
+        # چرخهٔ سخت‌گیرانه: مأموریت تازه فقط وارد صف می‌شود؛ پرش به
+        # assigned/in_progress/completed ممنوع است.
+        self.assertTrue(ms.can_transition(ms.STATUS_PENDING, ms.STATUS_QUEUED))
+        self.assertTrue(ms.can_transition(ms.STATUS_PENDING, ms.STATUS_CANCELLED))
+        for forbidden in (
+            ms.STATUS_ASSIGNED, ms.STATUS_IN_PROGRESS, ms.STATUS_COMPLETED,
         ):
-            self.assertTrue(ms.can_transition(ms.STATUS_PENDING, target))
+            self.assertFalse(ms.can_transition(ms.STATUS_PENDING, forbidden))
+
+    def test_queued_cannot_jump_to_in_progress(self):
+        # مأموریتی که هنوز در صف است هرگز مستقیماً in_progress نمی‌شود.
+        self.assertFalse(ms.can_transition(ms.STATUS_QUEUED, ms.STATUS_IN_PROGRESS))
+        self.assertTrue(ms.can_transition(ms.STATUS_QUEUED, ms.STATUS_ASSIGNED))
 
     def test_limited_transitions_from_queued(self):
         self.assertTrue(ms.can_transition(ms.STATUS_QUEUED, ms.STATUS_ASSIGNED))

@@ -49,50 +49,116 @@ def _travel_seconds():
     return max(int(getattr(settings, "ROBOT_DELIVERY_SECONDS", 60)), 1)
 
 
-def dispatch_ready_order(order, *, now=None, broadcast=True):
-    """
-    سفارش را از `ready` به `sent` می‌برد و مأموریت ربات را به in_progress
-    می‌برد (همان منطق دستی `send_order`).
+# اگر ارسال فرمان به ربات ناموفق بود، سفارش در «آمادهٔ ارسال» می‌ماند و
+# پس از این مدت دوباره تلاش می‌شود (نه حلقهٔ سریع، نه ادعای موفقیت).
+AUTO_SEND_RETRY_DELAY = timedelta(minutes=2)
 
-    خروجی True فقط وقتی است که وضعیت واقعاً تغییر کرده باشد.
+
+def _ensure_mission(order):
+    """مأموریت سفارش را idempotent برمی‌گرداند (می‌سازد اگر نبود)."""
+    mission = getattr(order, "mission", None)
+    if mission is not None:
+        return mission
+    destination = str(order.table)
+    _validate_destination_table(destination)
+    try:
+        return Mission.objects.create(
+            order=order,
+            destination_table=destination,
+            status=Mission.STATUS_PENDING,
+        )
+    except IntegrityError:
+        return Mission.objects.get(order=order)
+
+
+def dispatch_order(order, *, now=None, broadcast=True, transport=None):
     """
+    سفارش «آمادهٔ ارسال» را به ربات می‌فرستد.
+
+    مسیر واقعی: سفارش → مأموریت (pending) → صف (queued) → claim (assigned)
+    → فرمان MOVE_TO_TABLE با مقصد همان میز → ربات.
+
+    سفارش فقط وقتی «ارسال‌شده» می‌شود که فرمان واقعاً از لایهٔ ارتباطی تحویل
+    شده باشد. اگر ربات در دسترس نباشد، سفارش در «آمادهٔ ارسال» می‌ماند،
+    مأموریت failed ثبت می‌شود و تلاش بعدی ۲ دقیقه بعد انجام می‌شود.
+
+    Returns: dict با کلیدهای success/code/message/mission/...
+    """
+    from .mission_dispatch import DispatchError
+
     if order.status != order_status.STATUS_READY:
-        return False
+        return {
+            "success": False,
+            "code": "order_not_ready",
+            "message": "فقط سفارش آماده را می‌توان به ربات فرستاد.",
+        }
 
     now = now or timezone.now()
 
-    mission = getattr(order, "mission", None)
-    if mission is None:
-        destination = str(order.table)
-        try:
-            _validate_destination_table(destination)
-            mission = Mission.objects.create(
-                order=order,
-                destination_table=destination,
-                status=Mission.STATUS_PENDING,
-            )
-        except (ValidationError, IntegrityError):
-            logger.warning(
-                "Auto-dispatch mission creation failed for order #%s", order.id
-            )
-            return False
+    try:
+        mission = _ensure_mission(order)
+    except (ValidationError, IntegrityError):
+        logger.warning("Dispatch skipped for order #%s: mission not created", order.id)
+        return {
+            "success": False,
+            "code": "mission_create_failed",
+            "message": "ایجاد مأموریت ربات ناموفق بود.",
+        }
 
     if mission.status not in (
         Mission.STATUS_PENDING,
         Mission.STATUS_QUEUED,
         Mission.STATUS_ASSIGNED,
     ):
-        return False
+        return {
+            "success": False,
+            "code": "mission_not_dispatchable",
+            "message": "این مأموریت قابل ارسال نیست.",
+            "mission": mission,
+        }
+
+    from .mission_queue import start_mission
+
+    try:
+        result = start_mission(mission, transport=transport)
+    except DispatchError as exc:
+        # فرمان نرسید: سفارش «ارسال‌شده» اعلام نمی‌شود.
+        order.auto_send_at = now + AUTO_SEND_RETRY_DELAY
+        order.save(update_fields=["auto_send_at"])
+        if broadcast:
+            from .views import serialize_order
+
+            broadcast_order_event("order_updated", serialize_order(order))
+            mission.refresh_from_db()
+            broadcast_order_event(
+                "mission_updated",
+                {
+                    "mission_code": mission.mission_code,
+                    "mission_uid": str(mission.mission_uid),
+                    "status": mission.status,
+                    "error_type": mission.error_type,
+                    "error_message": mission.error_message,
+                    "order_id": order.id,
+                    "order_table": order.table,
+                },
+            )
+        logger.warning(
+            "Order #%s dispatch to robot failed: %s (%s)", order.id, exc.code, exc.message
+        )
+        return {
+            "success": False,
+            "code": exc.code,
+            "message": exc.message,
+            "mission": mission,
+        }
+
+    mission.refresh_from_db()
 
     with transaction.atomic():
         order.status = order_status.STATUS_SENT
         order.eta_at = now + timedelta(seconds=_travel_seconds())
         order.auto_send_at = None
         order.save(update_fields=["status", "eta_at", "auto_send_at"])
-
-        mission.status = Mission.STATUS_IN_PROGRESS
-        mission.started_at = now
-        mission.save(update_fields=["status", "started_at"])
 
     if broadcast:
         from .views import serialize_order
@@ -104,13 +170,37 @@ def dispatch_ready_order(order, *, now=None, broadcast=True):
                 "mission_code": mission.mission_code,
                 "mission_uid": str(mission.mission_uid),
                 "status": mission.status,
-                "started_at": mission.started_at.isoformat(),
+                "ack_status": mission.ack_status,
+                "destination_table": mission.destination_table,
+                "robot_id": mission.robot_id,
                 "order_id": order.id,
+                "order_table": order.table,
             },
         )
 
-    logger.info("Order #%s ready -> sent (auto-dispatch)", order.id)
-    return True
+    logger.info(
+        "Order #%s ready -> sent; mission %s command %s (%s)",
+        order.id, mission.mission_code, result.get("command_id"),
+        result.get("command_status"),
+    )
+    return {
+        "success": True,
+        "mission": mission,
+        "command_id": result.get("command_id"),
+        "destination_id": result.get("destination_id"),
+        "command_status": result.get("command_status"),
+        "received": result.get("received"),
+        "mission_status": mission.status,
+    }
+
+
+def dispatch_ready_order(order, *, now=None, broadcast=True, transport=None):
+    """نسخهٔ bool برای تایمر/اسکن خودکار. True یعنی سفارش واقعاً sent شد."""
+    return bool(
+        dispatch_order(
+            order, now=now, broadcast=broadcast, transport=transport,
+        ).get("success")
+    )
 
 
 def mark_order_ready(order, *, broadcast=True):

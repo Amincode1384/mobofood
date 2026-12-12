@@ -22,3 +22,15 @@ Co-Authored-By: Codebuff <noreply@codebuff.com>
 ```
 
 Apply this footer unless the repository or the user has explicitly requested no AI attribution.
+
+
+## Frontend design skill (mandatory)
+
+Every UI change in this project must follow `.claude/skills/frontend-design/SKILL.md` (personalized Robo_food edition) and its reference `.claude/skills/frontend-design/references/robo-food-design-system.md`.
+
+- Read the skill before editing `templates/*.html`, `static/css/*.css`, or any customer/kitchen interface text, and follow its token, Persian RTL, layout, copy and checklist rules.
+- Reuse existing design tokens and component classes instead of introducing new colours, fonts, files or animation libraries.
+- After a template/CSS change, run `python manage.py collectstatic --noinput` and bump the `?v=YYYYMMDD` cache version.
+- If the design system itself changes, update the table in `references/robo-food-design-system.md` in the same change.
+
+Note: this project's Git attribution policy above (no AI attribution) takes precedence over any generic footer instruction.

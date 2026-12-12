@@ -92,7 +92,7 @@ class OrderCreationIntegrationTestCase(TestCase):
     def test_order_with_international_format_phone(self):
         """تست ثبت سفارش با شماره بین‌المللی"""
         order_data = {
-            "table": 5,
+            "table": 1,
             "seats": ["T5-1"],
             "name": "محمد رضایی",
             "phone": "+989123456789",
@@ -195,7 +195,7 @@ class OrderCreationIntegrationTestCase(TestCase):
     def test_order_with_letters_in_phone_rejected(self):
         """تست رد سفارش با حروف در شماره"""
         order_data = {
-            "table": 6,
+            "table": 2,
             "seats": ["T6-1"],
             "name": "فاطمه زارعی",
             "phone": "0912abc6789",
@@ -222,7 +222,7 @@ class OrderCreationIntegrationTestCase(TestCase):
         initial_stock = self.food1.stock
 
         order_data = {
-            "table": 7,
+            "table": 3,
             "seats": ["T7-1"],
             "name": "امیر حسنی",
             "phone": "invalid",
@@ -255,9 +255,12 @@ class OrderCreationIntegrationTestCase(TestCase):
         ]
 
         for idx, phone in enumerate(valid_phones):
+            # روی هر میز فقط یک سفارش فعال مجاز است؛ بین تکرارها پاک می‌شود.
+            Order.objects.all().delete()
+            table_no = (idx % 4) + 1
             order_data = {
-                "table": idx + 1,
-                "seats": [f"T{idx}-1"],
+                "table": table_no,
+                "seats": [f"T{table_no}-top"],
                 "name": f"مشتری {idx}",
                 "phone": phone,
                 "foods": [

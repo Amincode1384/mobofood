@@ -40,7 +40,7 @@ def _staff_client():
     return client
 
 
-def _mission(status, *, table="20", robot="RBOT-01"):
+def _mission(status, *, table="4", robot="RBOT-01"):
     order = Order.objects.create(table=table, total=100, status="ready")
     return Mission.objects.create(
         order=order, destination_table=table, status=status, robot_id=robot,
@@ -335,7 +335,7 @@ class ChannelCancelOverWebSocketTests(TestCase):
         transport = ChannelRobotTransport()
         set_robot_transport(transport)
         self.addCleanup(set_robot_transport, None)
-        mission = _mission(ms.STATUS_ASSIGNED, table="31")
+        mission = _mission(ms.STATUS_ASSIGNED, table="4")
         mission_uid = str(mission.mission_uid)
         steps = []
 
@@ -397,7 +397,7 @@ class ChannelCancelOverWebSocketTests(TestCase):
         transport = ChannelRobotTransport()
         set_robot_transport(transport)
         self.addCleanup(set_robot_transport, None)
-        mission = _mission(ms.STATUS_ASSIGNED, table="32")
+        mission = _mission(ms.STATUS_ASSIGNED, table="4")
         mission_uid = str(mission.mission_uid)
         broadcasts = []
         original_broadcast = transport._broadcast

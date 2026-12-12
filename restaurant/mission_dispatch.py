@@ -118,7 +118,13 @@ def resolve_robot_id(mission, requested_robot_id=None):
             "robot_id ارسالشده با ربات تخصیصیافته به مأموریت همخوانی ندارد.",
             code="robot_id_mismatch", http_status=409,
         )
-    robot_id = requested or stored
+    robot_id = (requested or stored).strip()
+    if not robot_id:
+        # مأموریت‌های قدیمی/دستی ممکن است robot_id نداشته باشند؛ ربات پیش‌فرض
+        # سیستم مبنای عمل است (همان مقداری که صف استفاده می‌کند).
+        robot_id = str(
+            getattr(settings, "MISSION_DEFAULT_ROBOT_ID", "") or ""
+        ).strip()
     if not robot_id:
         raise RobotUnavailableError("ربات مقصد برای این مأموریت تعیین نشده است.")
     return robot_id

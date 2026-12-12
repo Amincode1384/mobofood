@@ -202,8 +202,10 @@ function loadThreeJsLazy() {
     script.src = "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js";
     script.async = true;
     script.onload = function () {
+        // فقط بسته شدن لودر مهم است؛ دادهٔ غذاها معمولاً قبل از رسیدن
+        // three.js آماده می‌شود و نباید باعث حذف شکل سه‌بعدی شود.
         const loader = document.getElementById("pageLoader");
-        if (!loader || loader.classList.contains("hidden") || loaderDone) return;
+        if (!loader || loader.classList.contains("hidden")) return;
         start3DLoaderShape();
     };
     document.head.appendChild(script);

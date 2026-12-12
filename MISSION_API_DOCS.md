@@ -116,7 +116,8 @@
 نگاشت مقصد تکمحلی در `restaurant/movement_command.py`:
 
 ```
-destination_table (1..64) -> TABLE_01 .. TABLE_64
+destination_table (1..FLOOR_TOTAL_TABLES) -> TABLE_01 .. TABLE_<N>
+مثال با تنظیم فعلی (FLOOR_TOTAL_TABLES=4): 4 -> TABLE_04
 مثال: 4 -> TABLE_04
 ```
 

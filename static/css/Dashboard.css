@@ -236,6 +236,8 @@ body{
 .mc-table{font-size:.85rem;color:var(--muted);margin-bottom:4px;}
 .mc-robot{font-size:.85rem;color:var(--blue);margin-bottom:4px;}
 .mc-robot i{margin-right:4px;}
+/* خطای واقعی ارتباط با ربات — متن کوتاه، خوانا، بدون تکرار در هر کارت */
+.mc-error{font-size:.8rem;line-height:1.6;color:var(--red);background:var(--red-bg);border-radius:8px;padding:6px 8px;margin-top:6px;}
 .mc-time{font-size:.75rem;color:var(--muted);margin-top:6px;border-top:1px solid var(--border);padding-top:6px;}
 
 .col-missions{color:var(--orange);}

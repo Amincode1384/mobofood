@@ -84,9 +84,11 @@ class KitchenConsumer(AsyncJsonWebsocketConsumer):
     def _get_active_missions(self):
         from .models import Mission
 
+        # مأموریت‌های در جریان + خطاهای تازه (failed) تا برد، خطای ارتباط با
+        # ربات را نشان دهد؛ queued هم لازم است تا «در صف» دیده شود.
         missions = Mission.objects.filter(
-            status__in=["pending", "assigned", "in_progress"]
-        ).order_by("-created_at")
+            status__in=["pending", "queued", "assigned", "in_progress", "failed"]
+        ).order_by("-created_at")[:40]
         return [
             {
                 "mission_code": m.mission_code,
@@ -96,6 +98,9 @@ class KitchenConsumer(AsyncJsonWebsocketConsumer):
                 "robot_id": m.robot_id,
                 "order_id": m.order_id,
                 "order_table": m.order.table,
+                "ack_status": m.ack_status,
+                "error_type": m.error_type,
+                "error_message": m.error_message,
                 "created_at": m.created_at.isoformat(),
                 "started_at": m.started_at.isoformat() if m.started_at else None,
                 "completed_at": m.completed_at.isoformat() if m.completed_at else None,

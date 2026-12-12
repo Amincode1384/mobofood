@@ -8,7 +8,7 @@
 import uuid
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, Client
+from django.test import TestCase, Client, override_settings
 
 from restaurant import mission_statuses as ms
 from restaurant.models import Mission, Order
@@ -69,6 +69,7 @@ class MissionDispatchTests(TestCase):
         self.assertEqual(ctx.exception.code, "mission_not_found")
 
     # 3. ارسال مأموریت بدون ربات
+    @override_settings(MISSION_DEFAULT_ROBOT_ID="")
     def test_03_mission_without_robot_rejected(self):
         mission = make_mission(robot="")
         with self.assertRaises(DispatchError) as ctx:
@@ -86,7 +87,7 @@ class MissionDispatchTests(TestCase):
     def test_05_invalid_destination_rejected(self):
         # Model validation blocks 999 on create; simulate corrupt legacy data.
         mission = make_mission(table="4")
-        Mission.objects.filter(pk=mission.pk).update(destination_table="999")
+        Mission.objects.filter(pk=mission.pk).update(destination_table="9")
         with self.assertRaises(DispatchError) as ctx:
             dispatch_mission(mission_uid=mission.mission_uid)
         self.assertEqual(ctx.exception.code, "invalid_destination")
@@ -102,13 +103,13 @@ class MissionDispatchTests(TestCase):
 
     # 7. ارسال فرمان با ساختار استاندارد
     def test_07_command_uses_standard_contract(self):
-        mission = make_mission(table="7")
+        mission = make_mission(table="3")
         result = dispatch_mission(mission_uid=mission.mission_uid)
         command = result["command"]
         self.assertEqual(command["protocol_version"], "1.0")
         self.assertEqual(command["command_type"], "MOVE_TO_TABLE")
         self.assertEqual(command["mission_id"], str(mission.mission_uid))
-        self.assertEqual(command["destination_id"], "TABLE_07")
+        self.assertEqual(command["destination_id"], "TABLE_03")
         self.assertEqual(command["robot_id"], "RBOT-01")
         self.assertTrue(uuid.UUID(command["command_id"]))
         self.assertTrue(validate_command(command))
@@ -116,7 +117,7 @@ class MissionDispatchTests(TestCase):
     # 8. عدم ارسال فرمان در صورت شکست اعتبارسنجی
     def test_08_no_command_sent_on_validation_failure(self):
         mission = make_mission(table="4")
-        Mission.objects.filter(pk=mission.pk).update(destination_table="999")
+        Mission.objects.filter(pk=mission.pk).update(destination_table="9")
         with self.assertRaises(DispatchError):
             dispatch_mission(mission_uid=mission.mission_uid)
         self.assertEqual(len(self.transport.sent_commands), 0)
@@ -222,11 +223,11 @@ class MovementCommandContractTests(TestCase):
     def test_table_mapping(self):
         self.assertEqual(to_destination_id("4"), "TABLE_04")
         self.assertEqual(to_destination_id(1), "TABLE_01")
-        self.assertEqual(to_destination_id("64"), "TABLE_64")
+        self.assertEqual(to_destination_id("2"), "TABLE_02")
 
     def test_mapping_rejects_out_of_range(self):
         with self.assertRaises(InvalidDestinationError):
-            to_destination_id("65")
+            to_destination_id("5")
 
     def test_build_command_rejects_empty_robot(self):
         with self.assertRaises(CommandValidationError):

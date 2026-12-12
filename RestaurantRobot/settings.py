@@ -129,10 +129,15 @@ BACKUP_AUTO_INTERVAL_SECONDS = int(
     os.environ.get('BACKUP_AUTO_INTERVAL_SECONDS', str(24 * 3600))
 )
 
-# تعداد کل میزهای سالن: تنها منبع حقیقت برای شماره میزهای ۱ تا ۶۴
-# (TABLE_01 .. TABLE_64). اعتبارسنجی، دیسپچ مأموریت، ربات و رابط کاربری
-# همگی باید از این مقدار بخوانند و آن را هاردکد نکنند.
-FLOOR_TOTAL_TABLES = 4
+# تعداد کل میزهای سالن: تنها منبع حقیقت برای شماره میزها (TABLE_01 .. TABLE_N).
+# اعتبارسنجی، دیسپچ مأموریت، ربات و رابط کاربری همگی از این مقدار می‌خوانند.
+# با متغیر محیطی FLOOR_TOTAL_TABLES قابل تغییر است تا نگاشت میز → مقصد ربات
+# بدون تغییر کد با نقشهٔ واقعی سالن هماهنگ شود.
+FLOOR_TOTAL_TABLES = int(os.environ.get('FLOOR_TOTAL_TABLES', '4'))
+
+# پاک کردن سفارش‌های قبلی هنگام بالا آمدن سرور (۰ = نگه‌داشتن سفارش‌ها بین
+# ری‌استارت‌ها، برای آزمون ادامهٔ مأموریت فعال بعد از ری‌استارت).
+STARTUP_RESET_ORDERS = _env_flag('STARTUP_RESET_ORDERS', default=True)
 
 # Channel layer backend. In-memory keeps zero-config local dev/tests working;
 # Redis is required as soon as more than one process (Daphne + timer watcher,

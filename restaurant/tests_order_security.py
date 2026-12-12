@@ -128,7 +128,7 @@ class OrderTrackingSecurityTests(TestCase):
         order_id, _token = self._new_order(self.owner, seat="T1-top")
         # سفارش دومِ یک مشتری دیگر
         other_id, _other_token = self._new_order(
-            Client(), table=1, seat="T1-right"
+            Client(), table=2, seat="T2-right"
         )
 
         response = self._track(self.attacker, other_id)
@@ -208,8 +208,10 @@ class OrderTrackingSecurityTests(TestCase):
     def test_two_customers_on_same_table_are_isolated(self):
         second_customer = Client(enforce_csrf_checks=False)
 
+        # قانون فعلی: روی هر میز فقط یک سفارش فعال؛ پس دو مشتری باید روی
+        # میزهای جدا باشند. این تست جداسازی توکن را می‌سنجد، نه اشتراک میز.
         first_id, first_token = self._new_order(self.owner, table=3, seat="T3-top")
-        second_id, second_token = self._new_order(second_customer, table=3, seat="T3-right")
+        second_id, second_token = self._new_order(second_customer, table=2, seat="T2-right")
 
         first_own = self._track(self.owner, first_id, first_token)
         second_own = self._track(second_customer, second_id, second_token)
@@ -343,11 +345,11 @@ class OrderTrackingSecurityTests(TestCase):
 
     def test_retry_does_not_invalidate_previous_token(self):
         key = uuid.uuid4().hex
-        first = self._create_order(self.owner, seat="T5-top", key=key)
+        first = self._create_order(self.owner, seat="T1-top", key=key)
         order_id = first.json()["order_id"]
         original_token = first.json()["tracking_token"]
 
-        self._create_order(self.owner, seat="T5-top", key=key)
+        self._create_order(self.owner, seat="T1-top", key=key)
 
         response = self._track(Client(), order_id, original_token)
 
@@ -356,12 +358,12 @@ class OrderTrackingSecurityTests(TestCase):
     def test_replay_repairs_order_with_missing_hash(self):
         """سفارش نیمه‌کاره (nonce موجود، hash خالی) نباید توکن بی‌اعتبار بگیرد."""
         key = uuid.uuid4().hex
-        first = self._create_order(self.owner, seat="T9-top", key=key)
+        first = self._create_order(self.owner, seat="T4-top", key=key)
         order_id = first.json()["order_id"]
 
         Order.objects.filter(id=order_id).update(tracking_token_hash="")
 
-        replay = self._create_order(self.owner, seat="T9-top", key=key)
+        replay = self._create_order(self.owner, seat="T4-top", key=key)
         self.assertEqual(replay.status_code, 200, replay.content)
 
         repaired_token = replay.json()["tracking_token"]
@@ -370,8 +372,8 @@ class OrderTrackingSecurityTests(TestCase):
 
     def test_create_order_creates_order_with_manual_table(self):
         payload = {
-            "table": 6,
-            "seats": ["T6-top"],
+            "table": 2,
+            "seats": ["T2-top"],
             "foods": [{"id": self.food.id, "qty": 1}],
             "idempotency_key": uuid.uuid4().hex,
         }
@@ -388,14 +390,14 @@ class OrderTrackingSecurityTests(TestCase):
     # ------------------------------------------------------------------
 
     def test_legacy_order_without_credentials_is_not_trackable(self):
-        order = Order.objects.create(table="7", total=1000, seats="T7-top")
+        order = Order.objects.create(table="3", total=1000, seats="T3-top")
 
         response = self.attacker.get(f"/api/orders/{order.id}/")
 
         self.assertEqual(response.status_code, 404)
 
     def test_legacy_order_is_not_trackable_with_guessed_token(self):
-        order = Order.objects.create(table="8", total=1000, seats="T8-top")
+        order = Order.objects.create(table="4", total=1000, seats="T4-top")
 
         response = self._track(self.attacker, order.id, "C" * 86)
 

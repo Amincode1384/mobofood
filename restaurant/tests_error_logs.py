@@ -297,10 +297,10 @@ class MissionLayerRecordingTests(TestCase):
             raise RobotTimeoutError("robot did not answer in time")
 
     def _mission(self):
-        order = Order.objects.create(table="5", total=100, status="ready")
+        order = Order.objects.create(table="1", total=100, status="ready")
         return Mission.objects.create(
             order=order,
-            destination_table="5",
+            destination_table="1",
             robot_id=ROBOT_ID,
             status=STATUS_PENDING,
         )

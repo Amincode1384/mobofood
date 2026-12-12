@@ -84,18 +84,19 @@ STATUS_LABELS = {
 # انتقال‌های مجاز
 # ---------------------------------------------------------
 
+# چرخهٔ اجباری: هر مأموریت باید از مسیر صف برود و فقط با گزارش واقعی
+# ربات جلو برود. پرش از pending به in_progress ممنوع است.
 ALLOWED_TRANSITIONS = {
-    # A robot may claim a freshly created mission directly (no separate
-    # queue service exists). Keep `queued` as an optional intermediate step.
-    STATUS_PENDING: {
-        STATUS_QUEUED,
-        STATUS_ASSIGNED,
+    STATUS_PENDING: {STATUS_QUEUED, STATUS_FAILED, STATUS_CANCELLED},
+    STATUS_QUEUED: {STATUS_ASSIGNED, STATUS_FAILED, STATUS_CANCELLED},
+    # completed از assigned مجاز است: اگر گزارش «در حال حرکت» گم شود ولی
+    # ربات رسیدن را تأیید کند، نتیجهٔ واقعی نباید دور ریخته شود.
+    STATUS_ASSIGNED: {
         STATUS_IN_PROGRESS,
         STATUS_COMPLETED,
+        STATUS_FAILED,
         STATUS_CANCELLED,
     },
-    STATUS_QUEUED: {STATUS_ASSIGNED, STATUS_CANCELLED},
-    STATUS_ASSIGNED: {STATUS_IN_PROGRESS, STATUS_CANCELLED},
     STATUS_IN_PROGRESS: {STATUS_COMPLETED, STATUS_FAILED, STATUS_CANCELLED},
     STATUS_COMPLETED: set(),
     STATUS_FAILED: set(),

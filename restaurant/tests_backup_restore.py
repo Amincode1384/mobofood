@@ -189,7 +189,7 @@ class RestoreDbTests(_BackupDirMixin, TestCase):
         )
         Order.objects.create(
             customer_name="علی", customer_phone="09121234567",
-            table="TABLE_05", status="new",
+            table="TABLE_4", status="new",
         )
 
     # 9) بدون --confirm هرگز اجرا نمیشود.

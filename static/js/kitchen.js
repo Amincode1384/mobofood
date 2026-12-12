@@ -156,7 +156,9 @@ async function loadOrdersViaRest() {
 
 async function loadMissionsViaRest() {
     try {
-        const res = await fetch("/api/missions/?status=assigned&status=in_progress&status=pending");
+        const res = await fetch(
+            "/api/missions/?status=queued&status=assigned&status=in_progress&status=failed"
+        );
         if (!res.ok) return;
         const data = await res.json();
         if (data.success) {
@@ -302,6 +304,7 @@ function missionColumn() {
 
 function missionStatusClass(status) {
     if (status === "pending") return "pending";
+    if (status === "queued") return "pending";
     if (status === "assigned") return "assigned";
     if (status === "in_progress") return "in_progress";
     if (status === "completed") return "completed";
@@ -508,14 +511,20 @@ function updateMissionCard(card, mission) {
 }
 
 function fillMissionCardContent(card, mission) {
+    // وضعیت‌ها به ترتیب واقعی چرخه: صف → فرمان ارسال‌شده → حرکت → رسیدن.
     const statusLabel = {
         "pending": "در انتظار",
-        "assigned": "تخصیص یافته",
-        "in_progress": "در حال اجرا",
-        "completed": "انجام شده",
-        "failed": "خطا",
+        "queued": "در صف ارسال",
+        "assigned": "فرمان ارسال شد",
+        "in_progress": "ربات در حال حرکت",
+        "completed": "به مقصد رسید",
+        "failed": "خطای ارتباط با ربات",
         "cancelled": "لغو شده",
     }[mission.status] || mission.status;
+
+    const errorText = mission.error_message
+        ? `<div class="mc-error">${mission.error_message}</div>`
+        : "";
 
     card.innerHTML = `
         <div class="mc-head">
@@ -529,6 +538,7 @@ function fillMissionCardContent(card, mission) {
         </div>
         <div class="mc-table">شماره میز: ${mission.order_table}</div>
         ${mission.robot_id ? `<div class="mc-robot"><i class="bi bi-robot"></i> ربات: ${mission.robot_id}</div>` : ""}
+        ${errorText}
         <div class="mc-time">
             ایجاد: ${new Date(mission.created_at).toLocaleTimeString("fa-IR", {hour:"2-digit", minute:"2-digit"})}
         </div>

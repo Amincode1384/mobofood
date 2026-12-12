@@ -120,6 +120,9 @@ class CustomerValidationTests(TestCase):
         order = Order.objects.get(id=self._body(response)["order_id"])
         self.assertEqual(order.customer_name, "")
 
+        # روی هر میز فقط یک سفارش فعال مجاز است؛ سفارش قبلی پاک می‌شود.
+        Order.objects.all().delete()
+
         # Whitespace only → به جای "   " باید رشتهٔ خالی ذخیره شود
         response = self._post(
             self._payload(name="   ", seats=["T01-right"])
@@ -127,6 +130,8 @@ class CustomerValidationTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         order = Order.objects.get(id=self._body(response)["order_id"])
         self.assertEqual(order.customer_name, "")
+
+        Order.objects.all().delete()
 
         # نام با فاصلهٔ اضافی دورش باید trim شود
         response = self._post(
@@ -158,6 +163,7 @@ class CustomerValidationTests(TestCase):
         self.assertEqual(order.customer_phone, "09121234567")
 
         # Invalid phone format → باید قبل از ساخت سفارش رد شود
+        Order.objects.all().delete()
         response = self._post(
             self._payload(
                 name="علی", phone="123", seats=["T01-right"],

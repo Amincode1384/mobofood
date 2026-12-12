@@ -2169,12 +2169,16 @@ def ready_order(request, id):
 @transaction.atomic
 def send_order(request, id):
     """
-    ارسال سفارش به ربات: از وضعیت ready به sent و پیشبرد مأموریت به in_progress.
+    ارسال سفارش به ربات: از ready به sent، از طریق صف مأموریت.
 
-    یک مأموریت تازه وضعیت pending دارد (یا ممکن است اصلاً ساخته نشده باشد).
-    ارسال فرمان، همان لحظهٔ تحویل به ربات است؛ بنابراین مأموریت مستقیماً از
-    pending/queued/assigned به in_progress میرود. ارسال دوباره رد میشود تا
-    فرمان دوباره صادر نشود و eta_at بازنویسی نگردد.
+    مسیر: مأموریت pending → queued (صف) → assigned (claim) → فرمان
+    MOVE_TO_TABLE با مقصد همین میز → ارسال از لایهٔ ارتباطی به ربات.
+
+    قواعد:
+      - سفارش فقط وقتی sent می‌شود که فرمان واقعاً به ربات تحویل شده باشد.
+      - وضعیت in_progress فقط با گزارش واقعی ربات ثبت می‌شود، نه با کلیک.
+      - ارسال دوباره رد می‌شود تا فرمان و eta_at بازنویسی نشوند.
+      - خطای ربات پاسخ 5xx برمی‌گرداند و سفارش «آمادهٔ ارسال» می‌ماند.
     """
     blocked = _customer_token_blocked(request)
     if blocked is not None:
@@ -2194,85 +2198,50 @@ def send_order(request, id):
             status=404
         )
 
-    # Only a ready order may be dispatched. This also rejects a second send,
-    # so the travel deadline (eta_at) is never rewritten.
     if order.status != order_status.STATUS_READY:
         return JsonResponse(
             {"success": False, "error": "فقط سفارش آماده را می‌توان ارسال کرد."},
             status=400
         )
 
-    mission = getattr(order, "mission", None)
+    from .order_ready import dispatch_order
 
-    # A mission is created on ready_order, but hedge against older/partial
-    # data: create it here if it is missing so dispatch never crashes.
-    if mission is None:
-        destination = str(order.table)
-        try:
-            _validate_destination_table(destination)
-            mission = Mission.objects.create(
-                order=order,
-                destination_table=destination,
-                status=Mission.STATUS_PENDING,
-            )
-        except (ValidationError, IntegrityError):
-            return JsonResponse(
-                {"success": False, "error": "ایجاد مأموریت ارسال ناموفق بود."},
-                status=400
-            )
+    result = dispatch_order(order)
 
-    # The robot has not necessarily "claimed" the mission (assigned) yet;
-    # dispatching it is the moment execution starts.
-    if mission.status not in (
-        Mission.STATUS_PENDING,
-        Mission.STATUS_QUEUED,
-        Mission.STATUS_ASSIGNED,
-    ):
+    if not result.get("success"):
+        code = result.get("code") or "dispatch_failed"
         return JsonResponse(
-            {"success": False, "error": "این مأموریت قابل ارسال نیست."},
-            status=400
+            {
+                "success": False,
+                "error": result.get("message") or "ارسال فرمان به ربات ناموفق بود.",
+                "code": code,
+                "mission_code": getattr(result.get("mission"), "mission_code", None),
+                "mission_status": getattr(result.get("mission"), "status", None),
+            },
+            status=503 if code in (
+                "robot_disconnected", "transport_error", "robot_timeout",
+            ) else 409,
         )
 
-    order.status = order_status.STATUS_SENT
-    order.auto_send_at = None
-
-    # زمان تقریبی رسیدن ربات به میز. پس از این زمان سفارش به «در انتظار
-    # تأیید تحویل» می‌رود؛ هیچ‌گاه مستقیماً «تحویل‌شده» نمی‌شود.
-    travel_seconds = max(int(getattr(settings, "ROBOT_DELIVERY_SECONDS", 60)), 1)
-    order.eta_at = timezone.now() + timedelta(seconds=travel_seconds)
-
-    order.save(update_fields=["status", "eta_at", "auto_send_at"])
-
-    broadcast_order_event("order_updated", serialize_order(order))
-
-    # اسلات ارسال خالی نیست (همین سفارش sent شد)؛ زمان‌بندی بعدی بعداً
-    # هنگام خالی شدن اسلات انجام می‌شود.
-    schedule_next_ready_dispatch()
-
-    # ارسال سفارش → پیشبرد مأموریت به in_progress
-    mission.status = Mission.STATUS_IN_PROGRESS
-    mission.started_at = timezone.now()
-    mission.save(update_fields=["status", "started_at"])
-    broadcast_order_event(
-        "mission_updated",
-        {
-            "mission_code": mission.mission_code,
-            "mission_uid": str(mission.mission_uid),
-            "status": mission.status,
-            "started_at": mission.started_at.isoformat(),
-            "order_id": order.id,
-        },
-    )
+    order.refresh_from_db()
+    mission = result["mission"]
 
     return JsonResponse(
         {
             "success": True,
             "status": order.status,
-            "eta_at": order.eta_at.isoformat(),
+            "eta_at": order.eta_at.isoformat() if order.eta_at else None,
             "message": "سفارش برای ربات ارسال شد.",
             "mission_code": mission.mission_code,
+            "mission_status": mission.status,
+            "destination_id": result.get("destination_id"),
+            "command_id": result.get("command_id"),
+            "command_status": result.get("command_status"),
+            "robot_acknowledged": bool(result.get("received")),
         }
     )
+
+
 
 
 # =========================================================
@@ -2326,15 +2295,29 @@ def list_missions(request):
         return JsonResponse({"success": False, "error": "GET only"}, status=405)
 
     # پارامترهای فیلتر و جست‌وجو
-    status_filter = request.GET.get("status", "").strip()
+    # چند وضعیت: ?status=queued&status=assigned یا ?status=queued,assigned
+    status_filter = [
+        part.strip()
+        for value in request.GET.getlist("status")
+        for part in value.split(",")
+        if part.strip()
+    ]
     table_filter = request.GET.get("table", "").strip()
     search = request.GET.get("q", "").strip()
     robot_filter = request.GET.get("robot", "").strip()
 
     missions = Mission.objects.select_related("order").all()
 
-    if status_filter and status_filter in dict(Mission.STATUS_CHOICES).keys():
-        missions = missions.filter(status=status_filter)
+    if status_filter:
+        valid_statuses = [
+            s for s in status_filter if s in dict(Mission.STATUS_CHOICES)
+        ]
+        if not valid_statuses:
+            return JsonResponse(
+                {"success": False, "error": "وضعیت مأموریت نامعتبر است."},
+                status=400,
+            )
+        missions = missions.filter(status__in=valid_statuses)
 
     if table_filter:
         missions = missions.filter(destination_table=table_filter)
@@ -2360,6 +2343,9 @@ def list_missions(request):
             "robot_id": m.robot_id,
             "order_id": m.order_id,
             "order_table": m.order.table,
+            "ack_status": m.ack_status,
+            "error_type": m.error_type,
+            "error_message": m.error_message,
             "created_at": m.created_at.isoformat(),
             "started_at": m.started_at.isoformat() if m.started_at else None,
             "completed_at": m.completed_at.isoformat() if m.completed_at else None,
@@ -2405,6 +2391,8 @@ def get_mission_detail(request, mission_uid):
             "created_at": mission.created_at.isoformat(),
             "started_at": mission.started_at.isoformat() if mission.started_at else None,
             "completed_at": mission.completed_at.isoformat() if mission.completed_at else None,
+            "ack_status": mission.ack_status,
+            "error_type": mission.error_type,
             "error_message": mission.error_message,
         },
     })

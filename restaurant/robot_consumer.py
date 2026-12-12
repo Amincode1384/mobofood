@@ -223,6 +223,11 @@ class RobotConsumer(AsyncJsonWebsocketConsumer):
             await self._update_mission(
                 mission_uid, new_status, self.robot_id, late=late_report,
             )
+        elif outcome.received:
+            # فرمان رسید ولی مرحلهٔ جدیدی در چرخه نیست (مثلاً accepted روی
+            # مأموریت assigned). تأیید باید در دیتابیس ثبت شود تا صف، این
+            # مأموریت را «تأییدنشده» نداند و برایش timeout نسازد.
+            await self._mark_ack(mission_uid)
 
         await self.send_json({
             "event": "ack_received", "command_id": str(command_id),
@@ -342,6 +347,16 @@ class RobotConsumer(AsyncJsonWebsocketConsumer):
             return None
 
     @database_sync_to_async
+    def _mark_ack(self, mission_uid):
+        """ثبت تأیید ربات بدون تغییر وضعیت (idempotent)."""
+        try:
+            Mission.objects.filter(mission_uid=mission_uid).update(
+                ack_status="acknowledged", next_attempt_at=None,
+            )
+        except (Mission.DoesNotExist, ValueError, ValidationError):
+            return
+
+    @database_sync_to_async
     def _update_mission(self, mission_uid, new_status, robot_id, late=False):
         try:
             m = Mission.objects.get(mission_uid=mission_uid)
@@ -349,6 +364,24 @@ class RobotConsumer(AsyncJsonWebsocketConsumer):
             return
         m.status = new_status
         fields = ["status", "robot_id"]
+        from django.utils import timezone as dj_timezone
+
+        if new_status == mission_status.STATUS_IN_PROGRESS and not m.started_at:
+            # زمان شروع واقعی حرکت، از گزارش ربات.
+            m.started_at = dj_timezone.now()
+            fields.append("started_at")
+        if new_status in mission_status.FINAL_STATUSES and not m.completed_at:
+            m.completed_at = dj_timezone.now()
+            fields.append("completed_at")
+        if new_status in (
+            mission_status.STATUS_ASSIGNED,
+            mission_status.STATUS_IN_PROGRESS,
+            mission_status.STATUS_COMPLETED,
+        ):
+            # تأیید واقعی ربات (مبنای صف برای تشخیص timeout).
+            m.ack_status = "acknowledged"
+            m.next_attempt_at = None
+            fields += ["ack_status", "next_attempt_at"]
         if new_status == mission_status.STATUS_ASSIGNED and not m.robot_id:
             m.robot_id = robot_id
         if late:

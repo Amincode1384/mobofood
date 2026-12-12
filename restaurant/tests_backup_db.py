@@ -224,7 +224,7 @@ class RestoreDbCommandTests(TestCase):
     def test_restore_rejects_corrupt_file_without_touching_data(self):
         Order.objects.create(
             customer_name="مریم", customer_phone="09351112233",
-            table="TABLE_09", status="new",
+            table="TABLE_4", status="new",
         )
         self.out.write_text("{ not json", encoding="utf-8")
         with override_settings(BACKUP_DIR=str(self.directory)):
@@ -256,7 +256,7 @@ class RestoreDbCommandTests(TestCase):
         Food.objects.create(category=category, name="چای", price=50000, stock=5)
         Order.objects.create(
             customer_name="علی", customer_phone="09121234567",
-            table="TABLE_10", status="new",
+            table="TABLE_4", status="new",
         )
         with override_settings(BACKUP_DIR=str(self.directory)):
             call_command("backup_db", output=str(self.out), verbosity=0)

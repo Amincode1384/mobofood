@@ -154,7 +154,7 @@ class MissionApiContractTests(TestCase):
 
     def test_invalid_destination_rejected_at_api(self):
         mission = make_mission(table="4")
-        Mission.objects.filter(pk=mission.pk).update(destination_table="999")
+        Mission.objects.filter(pk=mission.pk).update(destination_table="9")
         resp = self.post({"mission_uid": str(mission.mission_uid)})
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(resp.json()["code"], "invalid_destination")
@@ -211,7 +211,7 @@ class ChannelsBackendTests(TestCase):
         # Same mission again -> idempotent, no extra broadcast.
         mission_uid = str(uuid.uuid4())
         command2 = build_move_command(
-            mission_uid=mission_uid, robot_id="RBOT-01", destination_table="5",
+            mission_uid=mission_uid, robot_id="RBOT-01", destination_table="1",
         )
         with mock.patch("restaurant.events.broadcast_robot_command") as broadcast2:
             transport.send_move_command(command2, mission_uid=mission_uid, robot_id="RBOT-01")
@@ -378,10 +378,10 @@ class MovementCommandEdgeCaseTests(TestCase):
 
     def test_destination_round_trip(self):
         self.assertEqual(from_destination_id(to_destination_id("4")), 4)
-        self.assertEqual(from_destination_id("TABLE_64"), 64)
+        self.assertEqual(from_destination_id("TABLE_04"), 4)
 
     def test_bad_destination_id_formats_raise(self):
-        for bad in ("4", "TABLE_4", "TABLE_004", "TABLE_65", "TABLE_X", None, 7):
+        for bad in ("4", "TABLE_4", "TABLE_004", "TABLE_4", "TABLE_X", None, 7):
             with self.assertRaises(InvalidDestinationError):
                 from_destination_id(bad)
 

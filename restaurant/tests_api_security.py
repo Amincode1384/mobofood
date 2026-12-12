@@ -38,7 +38,7 @@ class ApiSecurityBase(TestCase):
         self.food = Food.objects.create(
             category=self.category, name="کباب", price=100000, stock=100
         )
-        self.order = Order.objects.create(table="9", total=100000, status="new")
+        self.order = Order.objects.create(table="4", total=100000, status="new")
 
         self.staff_client = Client(enforce_csrf_checks=False)
         self.staff_client.force_login(self.staff)
@@ -47,7 +47,7 @@ class ApiSecurityBase(TestCase):
         self.customer_client.force_login(self.customer_user)
 
     # ------------------------------------------------------------------
-    def _payload(self, table=7):
+    def _payload(self, table=3):
         return {
             "table": table,
             "seats": [f"T{table}-top"],
@@ -259,10 +259,10 @@ class CustomerTokenOrderTests(ApiSecurityBase):
     def test_customer_cannot_see_others_order(self):
         mine = Client().post(
             "/api/create_order/",
-            data=json.dumps(self._payload(table=5)),
+            data=json.dumps(self._payload(table=2)),
             content_type="application/json",
         ).json()
-        other = Order.objects.create(table="8", total=1000, status="new")
+        other = Order.objects.create(table="4", total=1000, status="new")
         response = Client().get(
             f"/api/orders/{other.id}/",
             headers={"X-Order-Token": mine["tracking_token"]},
